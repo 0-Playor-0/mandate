@@ -1,0 +1,12 @@
+:root {
+  --bg: #121316;
+  --amber: #F2A93B;
+  --ice: #8DB6C7;
+  --text: #E6E6E6;
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+body { margin: 0; background: var(--bg); color: var(--text); }
+main { max-width: 720px; margin: 15vh auto; padding: 0 16px; }
+h1 { color: var(--amber); margin-bottom: 4px; }
+.tag { color: var(--ice); }
