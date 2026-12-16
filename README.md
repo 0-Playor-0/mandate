@@ -11,4 +11,4 @@ cd ../backend && .venv/bin/uvicorn main:app --reload   # http://127.0.0.1:8000
 ```
 Dev with hot reload: run uvicorn as above and `npm run dev` in `frontend/` (proxies `/api`).
 
-Tests: `cd backend && .venv/bin/pytest`
+Tests: `cd backend && .venv/bin/pytest` (offline) · `.venv/bin/pytest -m live` (read-only calls to Delta India production)
