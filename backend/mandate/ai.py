@@ -1,0 +1,339 @@
+"""The AI advises, it never decides.
+
+1. draft_card: trader text + holdings → mandate card fields (or one clarifying question).
+2. explain: engine output → 1–2 plain sentences, accepted only if every number in the
+   reply appears in the engine output.
+
+Gemini can fail, time out or run out of quota, so each step has a deterministic
+fallback built from real inputs. Every result says whether it came from "ai" or "template".
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+from typing import Awaitable, Callable, Literal
+
+from pydantic import BaseModel, Field, ValidationError
+
+from mandate.engine import Card
+
+IST = timezone(timedelta(hours=5, minutes=30))  # India has no DST
+DEFAULT_BUDGET_INR = 5000.0
+DEFAULT_EXPIRY_HOURS = 8.0
+MORNING_HHMM = "08:00"
+CLARIFY_FRACTIONS = (0.25, 0.5, 0.75)
+NO_HOLDING_COIN_OPTIONS = (0.1, 0.25, 0.5)  # suggested sizes when nothing is held
+COOLDOWN_S = 60.0  # skip Gemini this long after it fails, so the UI stays fast
+
+# (prompt, response schema or None) → raw text. Injected so tests can mock Gemini.
+Generate = Callable[[str, type[BaseModel] | None], Awaitable[str]]
+
+
+# ---- Gemini output schemas -----------------------------------------------------
+
+class DraftAI(BaseModel):
+    underlyings: list[str] = Field(description="Coin tickers the task is about, e.g. ['ETH']")
+    mode: Literal["hedge_only", "any"]
+    size_fraction: float | None = Field(None, description="Fraction of the holding, 0-1, if stated")
+    size_coin: float | None = Field(None, description="Absolute coin size, if stated")
+    budget_inr: float | None = Field(None, description="Rupee loss budget, if stated")
+    expiry_hhmm_ist: str | None = Field(None, description="Clock time HH:MM (24h, IST) the task ends, if stated")
+    expiry_hours: float | None = Field(None, description="Hours from now the task ends, if stated as a duration")
+    size_is_vague: bool = Field(description="True if size is vague ('a bit', 'some') or missing")
+    clarifying_question: str | None = Field(None, description="One short question about size if vague")
+
+
+# ---- helpers -----------------------------------------------------------------
+
+def _hash(*parts) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+NUM_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def numbers_in(text: str) -> list[str]:
+    return [m.replace(",", "") for m in NUM_RE.findall(text)]
+
+
+def numbers_supported(reply: str, source: str) -> bool:
+    """Every number in `reply` must appear in `source`, allowing the reply to round."""
+    allowed = [float(n) for n in numbers_in(source)]
+    for tok in numbers_in(reply):
+        dec = len(tok.split(".")[1]) if "." in tok else 0
+        val = float(tok)
+        if not any(abs(round(a, dec) - val) < 10 ** -dec / 2 + 1e-9 for a in allowed):
+            return False
+    return True
+
+
+def next_clock(now: datetime, hhmm: str) -> datetime:
+    """Next occurrence of HH:MM IST strictly after `now`."""
+    h, m = (int(x) for x in hhmm.split(":"))
+    local = now.astimezone(IST)
+    t = local.replace(hour=h, minute=m, second=0, microsecond=0)
+    if t <= local:
+        t += timedelta(days=1)
+    return t
+
+
+def fmt_coin(x: float) -> str:
+    return f"{x:.6f}".rstrip("0").rstrip(".")
+
+
+# ---- deterministic fallback parser -----------------------------------------------
+
+KNOWN_COINS = {"BTC": ("btc", "bitcoin"), "ETH": ("eth", "ether", "ethereum"), "SOL": ("sol", "solana"),
+               "XRP": ("xrp",), "DOGE": ("doge",), "BNB": ("bnb",)}
+HEDGE_WORDS = ("hedge", "protect", "insure", "cover", "reduce risk", "downside", "safe")
+ANY_WORDS = ("go long", "buy more", "add to", "speculate", "increase")
+VAGUE_WORDS = ("a bit", "a little", "some", "partly", "partially", "a portion", "bit of")
+FRACTION_WORDS = {"half": 0.5, "quarter": 0.25, "a third": 1 / 3, "one third": 1 / 3,
+                  "all": 1.0, "entire": 1.0, "whole": 1.0, "fully": 1.0, "everything": 1.0}
+
+
+def parse_task(text: str) -> DraftAI:
+    t = " " + text.lower() + " "
+    unds = [c for c, names in KNOWN_COINS.items() if any(re.search(rf"\b{n}\b", t) for n in names)]
+    mode = "any" if any(w in t for w in ANY_WORDS) and not any(w in t for w in HEDGE_WORDS) else "hedge_only"
+
+    budget = None
+    if m := re.search(r"(?:₹|\brs\.?|\binr)\s*(\d[\d,]*(?:\.\d+)?)\s*(k)?\b", t) or \
+            re.search(r"\b(\d[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:rupees|inr|rs)\b", t):
+        budget = float(m.group(1).replace(",", "")) * (1000 if m.group(2) else 1)
+
+    size_fraction = size_coin = None
+    if m := re.search(r"\b(\d+(?:\.\d+)?)\s*%", t):
+        size_fraction = float(m.group(1)) / 100
+    elif m := re.search(r"\b(\d+(?:\.\d+)?)\s*(?:" + "|".join(n for ns in KNOWN_COINS.values() for n in ns) + r"|coins?)\b", t):
+        size_coin = float(m.group(1))
+    else:
+        size_fraction = next((f for w, f in FRACTION_WORDS.items() if re.search(rf"\b{w}\b", t)), None)
+    vague = size_fraction is None and size_coin is None or any(w in t for w in VAGUE_WORDS)
+
+    hhmm = hours = None
+    if re.search(r"\b(till|until|by|through|over)\s*(the\s*)?(morning|night)|overnight\b", t):
+        hhmm = MORNING_HHMM
+    elif m := re.search(r"\b(?:till|until|by|before)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", t):
+        h = int(m.group(1)) % 12 if m.group(3) else int(m.group(1))
+        h += 12 if m.group(3) == "pm" else 0
+        if h < 24:
+            hhmm = f"{h:02d}:{m.group(2) or '00'}"
+    elif m := re.search(r"\b(?:for|next|in)\s*(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b", t):
+        hours = float(m.group(1))
+    elif re.search(r"\b(tonight|end of day|eod)\b", t):
+        hhmm = "23:59"
+
+    return DraftAI(underlyings=unds, mode=mode, size_fraction=size_fraction, size_coin=size_coin,
+                   budget_inr=budget, expiry_hhmm_ist=hhmm, expiry_hours=hours, size_is_vague=vague)
+
+
+# ---- the advisor ---------------------------------------------------------------------
+
+def gemini_generate(api_key: str, models: list[str], timeout_s: float = 10.0) -> Generate:
+    # Gemini rejects client deadlines under 10 s.
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000)))
+
+    async def generate(prompt: str, schema: type[BaseModel] | None) -> str:
+        cfg = types.GenerateContentConfig(temperature=0)
+        if schema:
+            cfg.response_mime_type, cfg.response_schema = "application/json", schema
+        err: Exception | None = None
+        for model in models:  # primary, then fallback model
+            try:
+                r = await client.aio.models.generate_content(model=model, contents=prompt, config=cfg)
+                if r.text:
+                    return r.text
+                err = RuntimeError(f"{model}: empty reply")
+            except Exception as e:  # SDK raises many types (HTTP, timeout, quota)
+                err = e
+        raise err or RuntimeError("no Gemini model configured")
+
+    return generate
+
+
+class Advisor:
+    def __init__(self, generate: Generate | None, clock: Callable[[], float] = time.monotonic, cache_size: int = 256):
+        self.generate = generate
+        self.clock = clock
+        self.cache: OrderedDict[str, object] = OrderedDict()
+        self.cache_size = cache_size
+        self.down_until = 0.0
+        self.last_error: str | None = None
+
+    @classmethod
+    def from_env(cls) -> "Advisor":
+        key = os.getenv("GEMINI_API_KEY")
+        models = [m for m in (os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"), os.getenv("GEMINI_FALLBACK_MODEL")) if m]
+        return cls(gemini_generate(key, models) if key else None)
+
+    async def _ask(self, key: str, prompt: str, schema: type[BaseModel] | None, accept: Callable[[str], object | None]):
+        """Cached Gemini call. Returns accept(reply) or None (Gemini unavailable or reply rejected)."""
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            return self.cache[key]
+        if not self.generate or self.clock() < self.down_until:
+            return None
+        try:
+            raw = await self.generate(prompt, schema)
+        except Exception as e:
+            self.down_until = self.clock() + COOLDOWN_S
+            self.last_error = type(e).__name__ + ": " + str(e)[:120]
+            return None
+        value = accept(raw)
+        if value is not None:  # only good AI answers are cached
+            self.cache[key] = value
+            if len(self.cache) > self.cache_size:
+                self.cache.popitem(last=False)
+        return value
+
+    def status(self) -> dict:
+        return {"configured": self.generate is not None,
+                "cooling_down": self.clock() < self.down_until,
+                "last_error": self.last_error}
+
+    # ---- 1. draft card ----------------------------------------------------------
+
+    async def draft_card(self, text: str, holdings: dict[str, float], now: datetime,
+                         answer_size_coin: float | None = None) -> dict:
+        """holdings: net coin held per underlying, e.g. {"ETH": 0.7}."""
+        prompt = (
+            "You turn a crypto trader's instruction to their trading agent into structured fields. "
+            "Only extract what the trader said; leave fields null when not stated. "
+            "mode is hedge_only when the task is to hedge/protect/reduce risk, else any. "
+            "'till morning' or 'overnight' means expiry_hhmm_ist 08:00. "
+            "size_is_vague is true when the size is vague ('a bit', 'some') or missing; then write one "
+            "short clarifying_question offering a fraction of the holding (e.g. 'Half of your 0.7 ETH?').\n"
+            f"Trader holdings (coin, + long): {json.dumps(holdings)}\n"
+            f"Instruction: {text!r}"
+        )
+        # Numbers a clarifying question may use: holdings, offered percentages and their coin sizes.
+        holding_text = json.dumps(holdings) + " " + " ".join(
+            f"{round(f * 100)} {abs(q) * f:.6f}" for q in holdings.values() for f in (*CLARIFY_FRACTIONS, 1.0))
+
+        def accept(raw: str) -> DraftAI | None:
+            try:
+                d = DraftAI.model_validate_json(raw)
+            except ValidationError:
+                return None
+            sane = (all(re.fullmatch(r"[A-Z]{2,10}", u) for u in d.underlyings)
+                    and (d.size_fraction is None or 0 < d.size_fraction <= 1)
+                    and (d.size_coin is None or d.size_coin > 0)
+                    and (d.budget_inr is None or d.budget_inr >= 0)
+                    and (d.expiry_hhmm_ist is None or re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", d.expiry_hhmm_ist))
+                    and (d.expiry_hours is None or 0 < d.expiry_hours <= 24 * 7))
+            if not sane:
+                return None
+            if d.clarifying_question and not numbers_supported(d.clarifying_question, holding_text):
+                d.clarifying_question = None  # invented numbers → code writes the question
+            return d
+
+        parsed = await self._ask(_hash("draft", text, holdings), prompt, DraftAI, accept)
+        rules = parse_task(text)
+        if parsed:  # Gemini leads; the parser fills only what Gemini left empty
+            gaps: dict = {}
+            if parsed.budget_inr is None:
+                gaps["budget_inr"] = rules.budget_inr
+            if parsed.expiry_hhmm_ist is None and parsed.expiry_hours is None:
+                gaps |= {"expiry_hhmm_ist": rules.expiry_hhmm_ist, "expiry_hours": rules.expiry_hours}
+            if not parsed.underlyings:
+                gaps["underlyings"] = rules.underlyings
+            parsed = parsed.model_copy(update=gaps)
+        source = "ai" if parsed else "template"
+        d: DraftAI = parsed or rules
+        return build_card(d, holdings, now, answer_size_coin, source)
+
+    # ---- 2. explain decision ----------------------------------------------------
+
+    async def explain(self, result: dict) -> dict:
+        facts = explain_facts(result)
+        facts_json = json.dumps(facts, separators=(",", ":"))
+        prompt = (
+            "Explain this pre-trade risk decision to a trader in 1-2 plain sentences. "
+            "Say what happened to the agent's order and the main reason. Use only numbers that appear "
+            "in the JSON, written exactly as given (you may round). No times, no advice.\n" + facts_json
+        )
+
+        def accept(raw: str) -> str | None:
+            text = raw.strip()
+            ok = 0 < len(text) <= 400 and numbers_supported(text, facts_json)
+            return text if ok else None
+
+        text = await self._ask(_hash("explain", facts), prompt, None, accept)
+        if text:
+            return {"text": text, "source": "ai"}
+        return {"text": template_explanation(result), "source": "template"}
+
+
+# ---- plain-code builders (also the fallback) ---------------------------------------------
+
+def build_card(d: DraftAI, holdings: dict[str, float], now: datetime,
+               answer_size_coin: float | None, source: str) -> dict:
+    defaults: list[str] = []
+    unds = d.underlyings or [u for u, q in holdings.items() if q] or ["ETH"]
+    if not d.underlyings:
+        defaults.append("underlying")
+    held = abs(holdings.get(unds[0], 0.0))
+
+    size = answer_size_coin or d.size_coin or (d.size_fraction * held if d.size_fraction and held else None)
+    if answer_size_coin is None and (d.size_is_vague or not size):
+        if held:
+            opts = [{"label": f"{round(f * 100)}% ({fmt_coin(f * held)} {unds[0]})", "size_coin": round(f * held, 6)}
+                    for f in CLARIFY_FRACTIONS]
+            q = d.clarifying_question or f"How much of your {fmt_coin(held)} {unds[0]} should the agent cover?"
+        else:
+            opts = [{"label": f"{fmt_coin(c)} {unds[0]}", "size_coin": c} for c in NO_HOLDING_COIN_OPTIONS]
+            q = f"What is the most {unds[0]} the agent may trade?"
+        return {"source": source, "clarifying_question": {"question": q, "options": opts}, "card": None}
+
+    if d.expiry_hhmm_ist:
+        expires = next_clock(now, d.expiry_hhmm_ist)
+    elif d.expiry_hours:
+        expires = now.astimezone(IST) + timedelta(hours=d.expiry_hours)
+    else:
+        expires = now.astimezone(IST) + timedelta(hours=DEFAULT_EXPIRY_HOURS)
+        defaults.append("expires_at")
+    budget = d.budget_inr
+    if budget is None:
+        budget = DEFAULT_BUDGET_INR
+        defaults.append("max_added_loss_inr")
+
+    card = Card(allowed_underlyings=unds, mode=d.mode, max_order_coin=round(size, 6),
+                max_added_loss_inr=budget, expires_at=expires)
+    return {"source": source, "clarifying_question": None,
+            "card": card.model_dump(mode="json", exclude={"approved_hash"}), "defaults_used": defaults}
+
+
+def explain_facts(r: dict) -> dict:
+    """The subset of engine output the AI sees (and its numbers are checked against)."""
+    return {
+        "decision": r["decision"], "order": f"{r['side']} {r['symbol']}", "underlying": r["underlying"],
+        "requested_coin": r["original_size_coin"], "final_coin": r["final_size_coin"],
+        "final_contracts": r["final_size_contracts"],
+        "rules": [{"id": x["id"], "pass": x["pass"], "detail": x["detail"]} for x in r["rules"]],
+        "net_before": r["before"]["net_coin"], "net_after": r["after"]["net_coin"],
+        "stress_loss_inr_before": r["before"]["stress_loss_inr"], "stress_loss_inr_after": r["after"]["stress_loss_inr"],
+        "added_loss_inr": r["added_loss_inr"], "shock_pct": r["scenario"]["shock_pct"],
+    }
+
+
+def template_explanation(r: dict) -> str:
+    und, failed = r["underlying"], [x for x in r["rules"] if x["pass"] is False]
+    why = "; ".join(f"{x['name']}: {x['detail']}" for x in failed)
+    shock = f"±{r['scenario']['shock_pct']:g}%"
+    loss = f"₹{r['before']['stress_loss_inr']:,.0f} → ₹{r['after']['stress_loss_inr']:,.0f}"
+    if r["decision"] == "ALLOW":
+        lead = "Reduce-only exit, always allowed" if r["rules"][0]["pass"] else "Passes every rule"
+        return f"ALLOW: {r['side']} {fmt_coin(r['final_size_coin'])} {und}. {lead}; stress loss at {shock} {loss}."
+    if r["decision"] == "RESIZE":
+        return (f"RESIZE: {fmt_coin(r['original_size_coin'])} → {fmt_coin(r['final_size_coin'])} {und} "
+                f"({r['final_size_contracts']} contracts), the most that fits the card. {why}.")
+    return f"BLOCK: nothing sent. {why or 'no size fits the card'}."

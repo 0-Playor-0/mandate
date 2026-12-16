@@ -10,6 +10,7 @@ from fastapi import FastAPI, Path as PathParam, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from mandate.ai import Advisor
 from mandate.delta import NOT_FOUND_CODES, PROD_URL, DeltaClient, DeltaError
 from mandate.market import market_snapshot, option_chain
 
@@ -32,6 +33,7 @@ def make_delta() -> DeltaClient:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.delta = make_delta()
+    app.state.advisor = Advisor.from_env()
     yield
     await app.state.delta.aclose()
 
@@ -66,8 +68,8 @@ async def health(request: Request) -> dict:
     return {
         "delta": {"reachable": delta_ok, "detail": delta_detail, "base_url": d.base_url},
         "key": await d.key_status(),
-        # Live Gemini reachability check arrives with the AI module (S3).
-        "gemini": {"configured": bool(os.getenv("GEMINI_API_KEY")), "model": os.getenv("GEMINI_MODEL", "")},
+        # No generate call here (it would burn free quota); status reflects the last real call.
+        "gemini": {**request.app.state.advisor.status(), "model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")},
     }
 
 

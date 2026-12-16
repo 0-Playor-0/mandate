@@ -69,3 +69,23 @@ def test_deck_story_on_live_prices(client):
     close = check_order(legs, card, state, Order(symbol="ETHUSD", side="sell", size=70, reduce_only=True),
                         market, sc, now)
     assert close["decision"] == "ALLOW"
+
+
+def test_gemini_smoke():
+    """One real Gemini round trip: draft (vague → question) then explain a real engine result."""
+    import asyncio
+    import os
+    from datetime import datetime, timezone
+
+    if not os.getenv("GEMINI_API_KEY"):
+        pytest.skip("GEMINI_API_KEY not set")
+    from mandate.ai import Advisor
+
+    async def go():
+        a = Advisor.from_env()
+        draft = await a.draft_card("Hedge my ETH a bit till morning", {"ETH": 0.7}, datetime.now(timezone.utc))
+        return a, draft
+
+    a, draft = asyncio.run(go())
+    assert draft["source"] == "ai", a.last_error
+    assert draft["clarifying_question"] and len(draft["clarifying_question"]["options"]) == 3
