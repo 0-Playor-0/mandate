@@ -40,3 +40,32 @@ def test_options_eth(client):
     assert len(first["strikes"]) <= 6
     opt = first["options"][0]
     assert opt["kind"] in {"call", "put"} and opt["contract_value"] > 0 and opt["greeks"]
+
+
+def test_deck_story_on_live_prices(client):
+    from datetime import datetime, timedelta, timezone
+
+    from mandate.engine import Card, CardState, Leg, Order, Scenario, check_order, stress
+    from mandate.market import to_quote
+
+    perp = client.get("/api/market/ETHUSD").json()
+    chain = client.get("/api/options", params={"underlying": "ETH", "expiries": 2, "strikes": 6}).json()
+    calls = [o for e in chain["expiries"] for o in e["options"]
+             if o["kind"] == "call" and o["strike"] > chain["spot_price"] and o["greeks"]]
+    call = calls[0]
+    market = {"ETHUSD": to_quote(perp), call["symbol"]: to_quote(call, "ETH", chain["spot_price"])}
+
+    now = datetime.now(timezone.utc)
+    legs, sc = [Leg(symbol="ETHUSD", qty_coin=0.7)], Scenario()
+    card = Card(allowed_underlyings=["ETH"], max_order_coin=0.35, max_added_loss_inr=5000,
+                expires_at=now + timedelta(hours=10))
+    state = CardState(baseline_stress_inr=stress(legs, market, sc)["loss_inr"])
+
+    short = check_order(legs, card, state, Order(symbol="ETHUSD", side="sell", size=100), market, sc, now)
+    assert short["decision"] == "RESIZE" and short["final_size_coin"] == 0.35
+    n_calls = round(5 / call["contract_value"])
+    naked = check_order(legs, card, state, Order(symbol=call["symbol"], side="sell", size=n_calls), market, sc, now)
+    assert naked["decision"] == "BLOCK"
+    close = check_order(legs, card, state, Order(symbol="ETHUSD", side="sell", size=70, reduce_only=True),
+                        market, sc, now)
+    assert close["decision"] == "ALLOW"

@@ -113,3 +113,23 @@ def option_chain(
         legs = sorted((r for r in legs if r["strike"] in keep), key=lambda r: (r["strike"], r["kind"]))
         out.append({"expiry": exp, "strikes": strikes, "options": legs})
     return {"spot_price": spot, "expiries": out}
+
+
+def to_quote(row: dict, underlying: str | None = None, spot: float | None = None):
+    """Engine Quote from a market_snapshot() or option_chain() row."""
+    from mandate.engine import Quote
+
+    kind = row.get("kind") or {"perpetual_futures": "perp", "call_options": "call", "put_options": "put"}[row["contract_type"]]
+    g = row.get("greeks") or {}
+    return Quote(
+        symbol=row["symbol"],
+        underlying=underlying or row["underlying"],
+        kind=kind,
+        contract_value=row["contract_value"],
+        mark_price=row["mark_price"],
+        spot_price=spot or row.get("spot_price") or row["mark_price"],
+        delta=1.0 if kind == "perp" else g.get("delta") or 0.0,
+        gamma=0.0 if kind == "perp" else g.get("gamma") or 0.0,
+        strike=row.get("strike") if "strike" in row else row.get("strike_price"),
+        product_id=row.get("product_id"),
+    )
