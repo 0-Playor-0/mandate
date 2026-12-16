@@ -11,7 +11,7 @@ import json
 from datetime import datetime
 from typing import Callable, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 MAX_CONTRACTS = 100_000  # ASSUMPTION: anything larger is a typo/attack, not a real agent order
 EPS = 1e-9
@@ -49,6 +49,13 @@ class Card(BaseModel):
     max_added_loss_inr: float = Field(ge=0)
     expires_at: datetime
     approved_hash: str | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def _aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("needs a timezone, e.g. 2026-12-18T08:00:00+05:30")
+        return v
 
 
 class CardState(BaseModel):
@@ -210,6 +217,10 @@ def largest_feasible(size: int, ok_prefix: Callable[[int], bool], loss: Callable
 
 # ---- the check ---------------------------------------------------------------
 
+def _inr(x: float) -> str:
+    return f"{'−' if x < -0.5 else ''}₹{abs(x):,.0f}"
+
+
 def _rule(rid: str, name: str, passed: bool | None, detail: str, **numbers) -> dict:
     return {"id": rid, "name": name, "pass": passed, "detail": detail,
             "numbers": {k: round(v, 6) if isinstance(v, float) else v for k, v in numbers.items()}}
@@ -313,7 +324,7 @@ def check_order(
                        f"card expires {card.expires_at.isoformat()}" + ("" if live else ": expired, no new risk")))
     allowed = und in card.allowed_underlyings
     rules.append(_rule("R2", "Underlying allowed", allowed,
-                       f"{und} {'is' if allowed else 'is not'} in {', '.join(card.allowed_underlyings)}"))
+                       f"{und} {'is allowed' if allowed else 'is not allowed'}; card covers {', '.join(card.allowed_underlyings)} only"))
     if not (live and allowed):
         return result("BLOCK", 0, rules, new_risk=True)
 
@@ -351,7 +362,7 @@ def check_order(
     if unbounded:
         r5_detail = f"{unc_after:g} {und} of short calls uncovered: no loss ceiling"
     else:
-        r5_detail = f"added loss ₹{add_full:,.0f} vs budget ₹{card.max_added_loss_inr:,.0f} at ±{scenario.shock_pct:g}%"
+        r5_detail = f"added loss {_inr(add_full)} vs budget ₹{card.max_added_loss_inr:,.0f} at ±{scenario.shock_pct:g}%"
     rules.append(_rule("R5", "Loss budget", not unbounded and add_full <= card.max_added_loss_inr + EPS, r5_detail,
                        added_loss_inr=round(add_full, 2), max_added_loss_inr=card.max_added_loss_inr,
                        uncovered_short_call_coin=unc_after, unbounded=unbounded))
