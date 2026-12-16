@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, coin } from './api'
+import { api } from './api'
+import LogPanel from './LogPanel'
 import OrderPanel from './OrderPanel'
 import TraderPanel from './TraderPanel'
-import type { Approved, Chain, CheckResponse, Health, PositionRow, Scenario, Snapshot } from './types'
+import type { Approved, Chain, CheckResponse, Health, LogEntry, PositionRow, Scenario, Snapshot } from './types'
 
 const DEFAULT_ROWS: PositionRow[] = [{ symbol: 'ETHUSD', side: 'long', size_coin: '0.7', entry: '' }]
 
@@ -45,6 +46,8 @@ export default function App() {
   const [approved, setApproved] = useState<Approved | null>(null)
   const [scenario, setScenario] = useState<Scenario>({ shock_pct: 10, usd_inr: 85 })
   const [usedCoin, setUsedCoin] = useState(0)
+  const [log, setLog] = useState<{ entries: LogEntry[]; chain_ok: boolean }>({ entries: [], chain_ok: true })
+  const [logVersion, setLogVersion] = useState(0)
   const [ready, setReady] = useState(false)
   const [epoch, setEpoch] = useState(0) // bumps on reset to clear panel-local state
   const pending = useRef(new Set<string>())
@@ -89,10 +92,26 @@ export default function App() {
 
   useEffect(() => rows.forEach((r) => ensureSpec(r.symbol)), [rows, ensureSpec])
 
+  const refreshLog = () =>
+    api<{ entries: LogEntry[]; chain_ok: boolean }>('/api/log')
+      .then((l) => { setLog(l); setLogVersion((n) => n + 1) })
+      .catch(() => undefined)
+
+  async function markFilled(seq: number): Promise<void> {
+    const s = await api<{ legs: { symbol: string; qty_coin: number; entry: number | null }[] }>('/api/order/fill', 'POST', { seq })
+    setRows(s.legs.map((l) => ({
+      symbol: l.symbol, side: l.qty_coin >= 0 ? 'long' : 'short', size_coin: String(Number(Math.abs(l.qty_coin).toFixed(6))),
+      entry: l.entry ? String(l.entry) : rows.find((r) => r.symbol === l.symbol)?.entry ?? '',
+    })))
+    await refreshLog()
+  }
+
   function reset() {
     api('/api/reset', 'POST').then(() => {
       setApproved(null)
       setUsedCoin(0)
+      setLog({ entries: [], chain_ok: true })
+      setLogVersion((n) => n + 1)
       setRows([...DEFAULT_ROWS])
       setEpoch((n) => n + 1)
     })
@@ -102,9 +121,11 @@ export default function App() {
     setApproved(a)
     setUsedCoin(0)
   }
-  const onChecked = (r: CheckResponse) => setUsedCoin(r.used_coin)
+  const onChecked = (r: CheckResponse) => {
+    setUsedCoin(r.used_coin)
+    refreshLog()
+  }
 
-  const cap = approved?.card.max_order_coin ?? 0
   return (
     <>
       <Header health={health} onReset={reset} />
@@ -112,22 +133,8 @@ export default function App() {
         <TraderPanel key={`t${epoch}`} rows={rows} setRows={setRows} positionStatus={positionStatus} specs={specs} ensureSpec={ensureSpec}
                      chain={chain} approved={approved} setApproved={onApproved} scenario={scenario} setScenario={setScenario} />
         <OrderPanel key={`o${epoch}`} chain={chain} specs={specs} ensureSpec={ensureSpec} rows={rows} approved={approved}
-                    scenario={scenario} onChecked={onChecked} />
-        <section className="panel">
-          <h2>3 · Log &amp; value</h2>
-          <div className="block">
-            <span className="label">Card size used (cumulative, R4)</span>
-            {approved ? (
-              <>
-                <div className="meter"><div style={{ width: `${Math.min(100, (usedCoin / cap) * 100)}%` }} /></div>
-                <span className="mono">{coin(usedCoin)} / {coin(cap)} {approved.card.allowed_underlyings[0]}</span>
-              </>
-            ) : (
-              <span className="muted">No card approved yet.</span>
-            )}
-          </div>
-          <p className="muted small">Decision log and value-for-Delta metrics arrive in the next build step.</p>
-        </section>
+                    scenario={scenario} onChecked={onChecked} onFill={markFilled} />
+        <LogPanel approved={approved} usedCoin={usedCoin} entries={log.entries} chainOk={log.chain_ok} version={logVersion} />
       </main>
     </>
   )

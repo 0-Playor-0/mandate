@@ -9,6 +9,7 @@ fallback built from real inputs. Every result says whether it came from "ai" or 
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -28,7 +29,8 @@ DEFAULT_EXPIRY_HOURS = 8.0
 MORNING_HHMM = "08:00"
 CLARIFY_FRACTIONS = (0.25, 0.5, 0.75)
 NO_HOLDING_COIN_OPTIONS = (0.1, 0.25, 0.5)  # suggested sizes when nothing is held
-COOLDOWN_S = 60.0  # skip Gemini this long after it fails, so the UI stays fast
+COOLDOWN_S = 20.0  # skip Gemini this long after it fails, so the UI stays fast
+TOTAL_WAIT_S = 8.0  # one budget across primary + fallback model
 
 # (prompt, response schema or None) → raw text. Injected so tests can mock Gemini.
 Generate = Callable[[str, type[BaseModel] | None], Awaitable[str]]
@@ -135,8 +137,9 @@ def parse_task(text: str) -> DraftAI:
 
 # ---- the advisor ---------------------------------------------------------------------
 
-def gemini_generate(api_key: str, models: list[str], timeout_s: float = 10.0) -> Generate:
-    # Gemini rejects client deadlines under 10 s.
+def gemini_generate(api_key: str, models: list[str], timeout_s: float = 10.0,
+                    total_s: float = TOTAL_WAIT_S) -> Generate:
+    # Gemini rejects per-request deadlines under 10 s, so the 8 s cap is enforced here instead.
     from google import genai
     from google.genai import types
 
@@ -146,18 +149,33 @@ def gemini_generate(api_key: str, models: list[str], timeout_s: float = 10.0) ->
         cfg = types.GenerateContentConfig(temperature=0)
         if schema:
             cfg.response_mime_type, cfg.response_schema = "application/json", schema
-        err: Exception | None = None
-        for model in models:  # primary, then fallback model
-            try:
-                r = await client.aio.models.generate_content(model=model, contents=prompt, config=cfg)
-                if r.text:
-                    return r.text
-                err = RuntimeError(f"{model}: empty reply")
-            except Exception as e:  # SDK raises many types (HTTP, timeout, quota)
-                err = e
-        raise err or RuntimeError("no Gemini model configured")
+        async def call(model: str) -> str:
+            r = await client.aio.models.generate_content(model=model, contents=prompt, config=cfg)
+            if not r.text:
+                raise RuntimeError(f"{model}: empty reply")
+            return r.text
+
+        return await first_answer([lambda m=m: call(m) for m in models], total_s)
 
     return generate
+
+
+async def first_answer(attempts: list[Callable[[], Awaitable[str]]], total_s: float) -> str:
+    """Try each attempt in order (primary, then fallback model) within one shared time budget."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + total_s
+    err: Exception | None = None
+    for attempt in attempts:
+        left = deadline - loop.time()
+        if left < 0.5:
+            break
+        try:
+            return await asyncio.wait_for(attempt(), left)
+        except asyncio.TimeoutError:
+            err = TimeoutError(f"Gemini gave no answer within {total_s:g} s")
+        except Exception as e:  # SDK raises many types (HTTP, quota, server busy)
+            err = e
+    raise err or TimeoutError(f"Gemini gave no answer within {total_s:g} s")
 
 
 class Advisor:
@@ -273,6 +291,30 @@ class Advisor:
         return {"text": template_explanation(result), "source": "template"}
 
 
+    # ---- 3. morning brief -------------------------------------------------------
+
+    async def brief(self, facts: dict) -> dict:
+        """3-4 sentences on the session; facts come from the log (see brief_facts)."""
+        if not facts["orders_checked"]:
+            return {"text": "No agent orders were checked in this session yet.", "source": "template"}
+        facts_json = json.dumps(facts, separators=(",", ":"))
+        prompt = (
+            "Write a morning brief for a crypto trader in 3-4 plain sentences about what their trading "
+            "agent tried overnight and what the risk gateway did. Use only numbers from the JSON, written "
+            "as given (you may round). No advice, no times.\n" + facts_json
+        )
+
+        def accept(raw: str) -> str | None:
+            text = raw.strip()
+            ok = 0 < len(text) <= 700 and numbers_supported(text, facts_json)
+            return text if ok else None
+
+        text = await self._ask(_hash("brief", facts), prompt, None, accept)
+        if text:
+            return {"text": text, "source": "ai"}
+        return {"text": template_brief(facts), "source": "template"}
+
+
 # ---- plain-code builders (also the fallback) ---------------------------------------------
 
 def build_card(d: DraftAI, holdings: dict[str, float], now: datetime,
@@ -337,3 +379,28 @@ def template_explanation(r: dict) -> str:
         return (f"RESIZE: {fmt_coin(r['original_size_coin'])} → {fmt_coin(r['final_size_coin'])} {und} "
                 f"({r['final_size_contracts']} contracts), the most that fits the card. {why}.")
     return f"BLOCK: nothing sent. {why or 'no size fits the card'}."
+
+
+def brief_facts(log: list[dict], value: dict) -> dict:
+    """The subset of the log the brief may talk about."""
+    checks = [e for e in log if e["kind"] == "check"]
+    return {
+        "orders_checked": value["orders_checked"], "counts": value["counts"],
+        "pct_orders_sent_to_exchange": value["reached_delta_pct"], "volume_kept_usd": value["volume_kept_usd"],
+        "loss_prevented_inr": value["loss_prevented_inr"], "fills": value["fills"],
+        "orders": [{"order": f"{e['side']} {fmt_coin(e['asked_coin'])} {e['underlying']} via {e['symbol']}",
+                    "decision": e["decision"], "sent_coin": e["sent_coin"]} for e in checks[-12:]],
+    }
+
+
+def template_brief(f: dict) -> str:
+    c = f["counts"]
+    worst = next((o for o in reversed(f["orders"]) if o["decision"] == "BLOCK"), None)
+    parts = [
+        f"Your agent sent {f['orders_checked']} orders: {c['ALLOW']} allowed, {c['RESIZE']} resized, {c['BLOCK']} blocked.",
+        f"{f['pct_orders_sent_to_exchange']:g}% reached Delta in a safe size; resizing kept ${f['volume_kept_usd']:,.0f} of notional that a plain reject would have dropped.",
+        f"Worst-case loss avoided at the stress move: ₹{f['loss_prevented_inr']:,.0f}.",
+    ]
+    if worst:
+        parts.append(f"Blocked example: {worst['order']}.")
+    return " ".join(parts)

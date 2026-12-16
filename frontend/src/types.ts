@@ -112,9 +112,55 @@ export interface CheckResponse {
   result: CheckResult
   explanation: { text: string; source: Source }
   used_coin: number
+  log_entry: LogEntry
 }
 
 export interface Scenario {
   shock_pct: number
   usd_inr: number
+}
+
+export interface LogEntry {
+  seq: number
+  kind: 'check' | 'fill'
+  time: string
+  symbol: string
+  side: string
+  underlying?: string
+  reduce_only?: boolean
+  asked_contracts?: number
+  asked_coin?: number
+  decision?: 'ALLOW' | 'RESIZE' | 'BLOCK'
+  sent_contracts?: number
+  sent_coin?: number
+  added_loss_inr?: number
+  explanation_source?: Source
+  fill_of?: number
+  coin?: number
+  prev_hash: string
+  hash: string
+}
+
+export interface Projection {
+  agent_traders: number
+  orders_per_trader_day: number
+  fee_pct: number
+}
+
+export interface Value {
+  orders_checked: number
+  counts: { ALLOW: number; RESIZE: number; BLOCK: number }
+  reached_delta_pct: number | null
+  volume_kept_usd: number
+  loss_prevented_inr: number
+  fills: number
+  chain_ok: boolean
+  projection: null | {
+    inputs: Projection
+    measured_resize_rate_pct: number
+    measured_kept_usd_per_resize: number
+    daily_agent_orders: number
+    daily_volume_kept_usd: number
+    daily_fee_revenue_kept_usd: number
+  }
 }

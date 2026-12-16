@@ -121,3 +121,46 @@ def test_naive_expiry_rejected(client):
             "expires_at": "2030-01-01T08:00:00"}
     r = client.post("/api/card/approve", headers=H, json={"card": card})
     assert r.status_code == 422 and "timezone" in r.json()["detail"]
+
+
+def test_log_fill_value_and_brief(client):
+    approve(client)
+    r1 = check(client, symbol="ETHUSD", side="sell", size=100).json()       # RESIZE 35
+    check(client, symbol=CALL, side="sell", size=500)                        # BLOCK
+    log = client.get("/api/log", headers=H).json()
+    assert log["chain_ok"] and [e["decision"] for e in log["entries"]] == ["RESIZE", "BLOCK"]
+    assert log["entries"][1]["prev_hash"] == log["entries"][0]["hash"]
+
+    seq = r1["log_entry"]["seq"]
+    f = client.post("/api/order/fill", headers=H, json={"seq": seq})
+    assert f.status_code == 200 and f.json()["legs"][0]["qty_coin"] == pytest.approx(0.35)
+    assert client.post("/api/order/fill", headers=H, json={"seq": seq}).status_code == 409   # twice
+    assert client.post("/api/order/fill", headers=H, json={"seq": 2}).status_code == 409     # blocked
+    assert client.post("/api/order/fill", headers=H, json={"seq": 99}).status_code == 404
+
+    v = client.get("/api/value", headers=H, params={"agent_traders": 10, "fee_pct": 0.02}).json()
+    assert v["counts"] == {"ALLOW": 0, "RESIZE": 1, "BLOCK": 1} and v["reached_delta_pct"] == 50
+    assert v["volume_kept_usd"] == pytest.approx(0.35 * 1400) and v["fills"] == 1
+    assert v["projection"]["inputs"]["agent_traders"] == 10
+    assert client.get("/api/value", headers=H, params={"fee_pct": -1}).status_code == 422
+
+    b = client.post("/api/brief", headers=H).json()
+    assert b["source"] == "template" and b["text"].startswith("Your agent sent 2 orders")
+
+
+def test_brief_and_value_empty_state(client):
+    assert client.post("/api/brief", headers=H).json()["text"].startswith("No agent orders")
+    assert client.get("/api/value", headers=H).json()["orders_checked"] == 0
+
+
+def test_delta_down_gives_friendly_503(client):
+    approve(client)
+
+    def down(req):
+        raise httpx.ConnectTimeout("down", request=req)
+
+    app.state.delta = DeltaClient(transport=httpx.MockTransport(down))
+    r = check(client, symbol="ETHUSD", side="sell", size=10)
+    assert r.status_code == 503 and "Delta is slow or unreachable" in r.json()["detail"]
+    h = client.get("/api/health").json()
+    assert h["delta"]["reachable"] is False

@@ -130,6 +130,7 @@ export default function TraderPanel(p: Props) {
           <span className="label">Position (simulated)</span>
           <span className="muted small">{p.positionStatus}</span>
         </div>
+        {!p.rows.length && <span className="muted">No position: add a leg, or draft a mandate for new trades.</span>}
         {p.rows.map((r, i) => {
           const mark = p.specs[r.symbol]?.mark_price
           return (

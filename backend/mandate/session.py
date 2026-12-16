@@ -19,6 +19,7 @@ class Session:
     approval_legs: list[Leg] = field(default_factory=list)
     approval_market: dict[str, Quote] = field(default_factory=dict)
     used_coin: float = 0.0
+    log: list[dict] = field(default_factory=list)  # hash-chained, see ledger.py
 
 
 class SessionStore:

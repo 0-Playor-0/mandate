@@ -13,11 +13,12 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from mandate.ai import Advisor
+from mandate import ledger
+from mandate.ai import Advisor, brief_facts
 from mandate.delta import NOT_FOUND_CODES, PROD_URL, DeltaClient, DeltaError
 from mandate.engine import (
     Card, CardState, EngineInputError, Leg, Order, Quote, Scenario,
-    card_hash, check_order, net_exposure, stress,
+    apply_order, card_hash, check_order, net_exposure, stress,
 )
 from mandate.market import market_snapshot, option_chain, to_quote
 from mandate.session import Session, SessionStore
@@ -54,9 +55,12 @@ app = FastAPI(title="Mandate", lifespan=lifespan)
 
 @app.exception_handler(DeltaError)
 async def delta_error(_: Request, e: DeltaError) -> JSONResponse:
-    # Delta 404 → our 404 (unknown symbol); anything else → 502 (upstream problem).
-    status = 404 if e.status == 404 or e.code in NOT_FOUND_CODES else 502
-    return JSONResponse({"detail": str(e), "delta_code": e.code}, status_code=status)
+    # Delta 404 → our 404 (unknown symbol); anything else → 503 with a plain explanation.
+    if e.status == 404 or e.code in NOT_FOUND_CODES:
+        return JSONResponse({"detail": str(e), "delta_code": e.code}, status_code=404)
+    msg = (f"Delta is slow or unreachable right now ({e}). Mandate only decides on live prices, "
+           "so nothing was checked. Try again in a few seconds.")
+    return JSONResponse({"detail": msg, "delta_code": e.code}, status_code=503)
 
 
 @app.exception_handler(RequestValidationError)
@@ -67,6 +71,13 @@ async def validation_error(_: Request, e: RequestValidationError) -> JSONRespons
         loc = ".".join(str(x) for x in err["loc"] if x not in ("body", "path", "query"))
         msgs.append(f"{loc}: {err['msg']}" if loc else err["msg"])
     return JSONResponse({"detail": "; ".join(msgs)}, status_code=422)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_: Request, e: Exception) -> JSONResponse:
+    # Last resort: the UI always gets a readable message, never a bare 500 page.
+    return JSONResponse({"detail": f"Unexpected error ({type(e).__name__}). Nothing was sent; please try again."},
+                        status_code=500)
 
 
 @app.exception_handler(EngineInputError)
@@ -115,6 +126,7 @@ def session_view(s: Session) -> dict:
         "card": s.card.model_dump(mode="json") if s.card else None,
         "approved_at": s.approved_at.isoformat() if s.approved_at else None,
         "used_coin": round(s.used_coin, 6),
+        "log_size": len(s.log),
     }
 
 
@@ -236,7 +248,52 @@ async def check(request: Request, sid: SessionHeader, body: CheckIn) -> dict:
     result = check_order(s.legs, s.card, state, body.order, market, body.scenario, datetime.now(timezone.utc))
     s.used_coin = result["used_coin_after"]
     explanation = await advisor(request).explain(result)
-    return {"result": result, "explanation": explanation, "used_coin": s.used_coin}
+    entry = ledger.append(s.log, ledger.check_entry(
+        result, body.order.reduce_only, explanation["source"], market[body.order.symbol].spot_price,
+        datetime.now(timezone.utc).isoformat(timespec="seconds")))
+    return {"result": result, "explanation": explanation, "used_coin": s.used_coin, "log_entry": entry}
+
+
+class FillIn(BaseModel):
+    seq: int = Field(ge=1)
+
+
+@app.post("/api/order/fill")
+async def fill(request: Request, sid: SessionHeader, body: FillIn) -> dict:
+    """Optional: pretend a sent order filled, so the simulated position follows it."""
+    s = session(request, sid)
+    entry = next((e for e in s.log if e["seq"] == body.seq and e["kind"] == "check"), None)
+    if entry is None:
+        raise HTTPException(404, f"No checked order #{body.seq} in this session")
+    if entry["decision"] == "BLOCK":
+        raise HTTPException(409, "A blocked order never reached Delta, so it cannot fill")
+    if any(e["kind"] == "fill" and e["fill_of"] == body.seq for e in s.log):
+        raise HTTPException(409, f"Order #{body.seq} is already marked as filled")
+    sign = 1 if entry["side"] == "buy" else -1
+    s.legs = apply_order(s.legs, entry["symbol"], round(sign * entry["sent_coin"], 12))
+    fill_entry = ledger.append(s.log, {
+        "kind": "fill", "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "fill_of": body.seq,
+        "symbol": entry["symbol"], "side": entry["side"], "coin": entry["sent_coin"],
+    })
+    return {**session_view(s), "log_entry": fill_entry}
+
+
+@app.get("/api/log")
+def get_log(request: Request, sid: SessionHeader) -> dict:
+    s = session(request, sid)
+    return {"entries": s.log, "chain_ok": ledger.verify(s.log)}
+
+
+@app.get("/api/value")
+def get_value(request: Request, sid: SessionHeader, p: Annotated[ledger.Projection, Query()]) -> dict:
+    return ledger.value(session(request, sid).log, p)
+
+
+@app.post("/api/brief")
+async def brief(request: Request, sid: SessionHeader) -> dict:
+    s = session(request, sid)
+    facts = brief_facts(s.log, ledger.value(s.log, ledger.Projection()))
+    return await advisor(request).brief(facts)
 
 
 @app.post("/api/reset")

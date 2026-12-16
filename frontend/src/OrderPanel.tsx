@@ -11,6 +11,7 @@ interface Props {
   approved: Approved | null
   scenario: Scenario
   onChecked: (r: CheckResponse) => void
+  onFill: (seq: number) => Promise<void>
 }
 
 const EMPTY: OrderForm = { symbol: 'ETHUSD', side: 'sell', size: '', order_type: 'market_order', limit_price: '', reduce_only: false }
@@ -70,6 +71,7 @@ export default function OrderPanel(p: Props) {
       p.onChecked(r)
     } catch (e) {
       setError(String((e as Error).message))
+      setRes(null) // don't leave an older decision on screen next to the error
     } finally {
       setBusy(false)
     }
@@ -127,7 +129,7 @@ export default function OrderPanel(p: Props) {
       </div>
 
       {error && <p className="error">{error}</p>}
-      {res && <ResultCard r={res} busy={busy} />}
+      {res && <ResultCard key={res.log_entry.seq} r={res} busy={busy} onFill={p.onFill} />}
     </section>
   )
 }
@@ -142,7 +144,22 @@ function StateCell({ s }: { s: RiskState }) {
   )
 }
 
-function ResultCard({ r: { result: r, explanation }, busy }: { r: CheckResponse; busy: boolean }) {
+function FillButton({ seq, onFill }: { seq: number; onFill: (seq: number) => Promise<void> }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
+  const [err, setErr] = useState<string | null>(null)
+  if (state === 'done') return <span className="small good">Marked as filled: position updated</span>
+  return (
+    <span className="row-gap">
+      <button disabled={state === 'busy'} title="Optional: pretend Delta filled this order, so the simulated position follows it"
+              onClick={() => { setState('busy'); setErr(null); onFill(seq).then(() => setState('done')).catch((e) => { setErr((e as Error).message); setState('idle') }) }}>
+        {state === 'busy' ? 'Updating…' : 'Mark as filled'}
+      </button>
+      {err && <span className="small bad">{err}</span>}
+    </span>
+  )
+}
+
+function ResultCard({ r: { result: r, explanation, log_entry }, busy, onFill }: { r: CheckResponse; busy: boolean; onFill: (seq: number) => Promise<void> }) {
   const und = r.underlying
   const sized = r.decision === 'RESIZE'
     ? `${coin(r.original_size_coin)} → ${coin(r.final_size_coin)} ${und} (${r.final_size_contracts} contracts)`
@@ -185,6 +202,8 @@ function ResultCard({ r: { result: r, explanation }, busy }: { r: CheckResponse;
           </li>
         ))}
       </ul>
+
+      {r.order_payload && <FillButton seq={log_entry.seq} onFill={onFill} />}
 
       {r.order_payload ? (
         <details>
