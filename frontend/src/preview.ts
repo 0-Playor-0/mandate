@@ -1,4 +1,4 @@
-// Live order preview, computed in the browser from data the app has already fetched.
+// Live order preview, computed in the browser from data the app already fetches (prices are polled in App.tsx).
 //
 // POST /api/order/check is not a dry run: it uses up the card's size cap, appends to the ledger and
 // asks the AI for an explanation. So the strip that updates on every keystroke cannot call it.

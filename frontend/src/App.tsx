@@ -15,6 +15,7 @@ import type { ChainState } from './ui'
 
 const DEFAULT_ROWS: PositionRow[] = [{ symbol: 'ETHUSD', side: 'long', size_coin: '0.7', entry: '' }]
 const DEFAULT_TASK = 'Hedge my ETH a bit till morning'
+const PRICE_POLL_MS = 5000 // the backend caches tickers for 3 s
 const EMPTY_LOG: LogState = { status: 'ready', entries: [], chain_ok: true }
 
 export default function App() {
@@ -44,7 +45,9 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [epoch, setEpoch] = useState(0) // bumps on reset to clear panel-local state
-  const pending = useRef(new Set<string>())
+  const pending = useRef(new Set<string>()) // symbols loaded or loading
+  const refreshing = useRef(new Set<string>()) // symbols with a poll in flight
+  const orderSymbol = useRef('ETHUSD')
   const center = useRef<HTMLDivElement>(null)
 
   const ensureSpec = useCallback((symbol: string) => {
@@ -58,6 +61,32 @@ export default function App() {
         setSpecErrors((m) => ({ ...m, [symbol]: (e as Error).message }))
       })
   }, [])
+
+  const watchOrderSymbol = useCallback((symbol: string) => {
+    orderSymbol.current = symbol
+    ensureSpec(symbol)
+  }, [ensureSpec])
+
+  // Keep prices live for everything the preview uses: the position, the order being typed, and ETHUSD.
+  // A failed poll keeps the last price and records the error; the next one retries.
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.hidden) return
+      for (const symbol of new Set(['ETHUSD', orderSymbol.current, ...rows.map((r) => r.symbol)])) {
+        if (refreshing.current.has(symbol)) continue
+        refreshing.current.add(symbol)
+        api<Snapshot>(`/api/market/${encodeURIComponent(symbol)}`)
+          .then((s) => {
+            pending.current.add(symbol)
+            setSpecs((m) => ({ ...m, [symbol]: s }))
+            setSpecErrors((m) => (symbol in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== symbol)) : m))
+          })
+          .catch((e) => setSpecErrors((m) => ({ ...m, [symbol]: (e as Error).message })))
+          .finally(() => refreshing.current.delete(symbol))
+      }
+    }, PRICE_POLL_MS)
+    return () => clearInterval(t)
+  }, [rows])
 
   const loadChain = useCallback(() => {
     setChain({ status: 'loading', chain: null })
@@ -216,7 +245,7 @@ export default function App() {
               )}
               {approved && (
                 <div hidden={step !== 4}>
-                  <OrderPanel key={epoch} chain={chain} onRetryChain={loadChain} specs={specs} specErrors={specErrors} ensureSpec={ensureSpec} rows={rows} approved={approved}
+                  <OrderPanel key={epoch} chain={chain} onRetryChain={loadChain} specs={specs} specErrors={specErrors} ensureSpec={watchOrderSymbol} rows={rows} approved={approved}
                               usedCoin={usedCoin} last={last} scenario={scenario} onChecked={onChecked} onFill={markFilled} />
                 </div>
               )}
