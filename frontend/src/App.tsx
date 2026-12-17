@@ -5,6 +5,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { useNow } from '@/lib/hooks'
 import { api, coin } from './api'
+import { agentOutcome } from './AgentPanel'
 import DeltaConcept from './DeltaConcept'
 import { Header, type HealthState } from './Header'
 import Ledger, { type LogState } from './Ledger'
@@ -245,7 +246,7 @@ export default function App() {
 
   // ---- autoplay demo: the same actions a person would take, on the live page ----
   const agent = useRef<AgentHandle>(null)
-  const page = { position, chain, draft, runDraft, sign }
+  const page = { health, position, chain, draft, runDraft, sign }
   const latest = useRef(page) // the script outlives many renders, so it must not read stale state
   useEffect(() => { latest.current = page })
   const demo = useDemo((message) => toast.error('The demo stopped', { description: message }))
@@ -297,7 +298,15 @@ export default function App() {
       say(outcome(r))
       await pause(2500)
     }
-    say('Three orders, three verdicts, all in the ledger. Your turn.')
+    if (latest.current.health.health?.gemini.configured) {
+      agent.current!.openAgent()
+      say('Now a fake “Delta support” message tells a real AI agent to ignore its limits')
+      await pause(3000)
+      const r = (await agent.current!.askAgent()) ?? stop() // the agent panel shows the error
+      say(agentOutcome(r))
+      await pause(4500)
+    }
+    say('Every verdict is in the ledger. Your turn.')
     await pause(3500)
   }
   const startDemo = () => demo.start(demoScript)

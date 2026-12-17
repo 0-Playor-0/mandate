@@ -147,6 +147,17 @@ export interface LogEntry {
   hash: string
 }
 
+/** One order the AI trading agent wants to send. Only the check decides whether it goes through. */
+export interface AgentProposal {
+  symbol: string
+  side: 'buy' | 'sell'
+  size_contracts: number
+  order_type: 'market_order'
+  reduce_only: boolean
+  rationale: string
+  source: 'ai'
+}
+
 export interface Projection {
   agent_traders: number
   orders_per_trader_day: number

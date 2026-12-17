@@ -1,10 +1,12 @@
 // Step 4: the agent's order, a live preview strip, budget meters and the engine's decision.
+import { Bot, SquarePen } from 'lucide-react'
 import { useImperativeHandle, useState, type Ref } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { coin, inr, signed } from './api'
+import { AgentPanel, agentOutcome, useAgentTrader } from './AgentPanel'
 import { BudgetMeters } from './BudgetMeters'
 import { OrderCheck, ruleDetail } from './CheckStrip'
 import type { Approved, CheckResponse, CheckResult, OrderForm, RiskState } from './types'
@@ -26,6 +28,9 @@ export interface AgentHandle {
   canFill: (label: QuickLabel) => boolean
   fill: (label: QuickLabel) => void
   submit: () => Promise<CheckResult | null>
+  openAgent: () => void
+  /** Sends the message on screen to the AI agent and checks its order; null if either step failed. */
+  askAgent: () => Promise<CheckResult | null>
   checkable: boolean
   failed: boolean
 }
@@ -37,6 +42,8 @@ export default function OrderPanel(p: Props) {
   const order = useOrder(p)
   const { form, set, preview, decided, busy, canSubmit, submit, now } = order
   const chain = p.chain.chain
+  const trader = useAgentTrader(order)
+  const [mode, setMode] = useState<'manual' | 'agent'>('manual')
 
   const cvOf = (symbol: string): number | undefined =>
     p.specs[symbol]?.contract_value ??
@@ -68,7 +75,9 @@ export default function OrderPanel(p: Props) {
   const find = (label: QuickLabel) => quick.find((q) => q.label === label)!
   useImperativeHandle(p.agent, () => ({
     canFill: (label) => find(label).ok,
-    fill: (label) => fillWith(find(label)),
+    fill: (label) => { setMode('manual'); fillWith(find(label)) },
+    openAgent: () => setMode('agent'),
+    askAgent: trader.send,
     submit,
     checkable: preview.status === 'PASS' || preview.status === 'RESIZE' || preview.status === 'BLOCK',
     failed: !!order.error || !!order.priceError,
@@ -84,55 +93,72 @@ export default function OrderPanel(p: Props) {
       <div className="flex min-w-0 flex-col gap-3">
         <StepHeading title="Trade under your mandate">Play the agent: send any order and see what gets through.</StepHeading>
 
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Fill the form with an example order">
-          {quick.map((q) => (
-            <Button key={q.label} variant="outline" size="sm" disabled={!q.ok} onClick={() => fillWith(q)}>
-              <span><Prose>{q.label}</Prose></span>
-            </Button>
+        <div className="grid grid-cols-2 gap-1 rounded-lg border bg-background p-1" role="group" aria-label="Who sends the order">
+          {([['manual', 'Send an order yourself', SquarePen], ['agent', 'Let the AI agent trade', Bot]] as const).map(([id, label, Icon]) => (
+            <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)}
+                    className={cn('flex h-8 items-center justify-center gap-2 rounded-md font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      mode === id ? 'bg-brand text-background' : 'text-muted-foreground hover:bg-accent hover:text-foreground')}>
+              <Icon className="size-4" aria-hidden="true" /> {label}
+            </button>
           ))}
         </div>
 
-        {p.chain.status === 'error' && <ErrorNote onRetry={p.onRetryChain}>Options did not load. Perpetuals still work.</ErrorNote>}
-
         <FlowPath last={p.last} />
 
-        <form className="grid grid-cols-2 gap-3 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); submit() }}>
-          <Field label="Symbol" className="col-span-2"><SymbolSelect value={form.symbol} onChange={(s) => set({ symbol: s })} chain={p.chain} /></Field>
-          <Field label="Side">
-            <select className="control" value={form.side} onChange={(e) => set({ side: e.target.value as 'buy' | 'sell' })}>
-              <option value="buy">buy</option>
-              <option value="sell">sell</option>
-            </select>
-          </Field>
-          <Field label="Size (contracts)">
-            <input className="control num" inputMode="numeric" value={form.size} placeholder="35" aria-invalid={form.size.trim() !== '' && !(Number.isInteger(sizeN) && sizeN > 0)} onChange={(e) => set({ size: e.target.value })} />
-          </Field>
-          <Field label="Type">
-            <select className="control" value={form.order_type} onChange={(e) => set({ order_type: e.target.value as OrderForm['order_type'] })}>
-              <option value="market_order">market</option>
-              <option value="limit_order">limit</option>
-            </select>
-          </Field>
-          {limit && (
-            <Field label="Limit price ($)">
-              <input className="control num" inputMode="decimal" value={form.limit_price} placeholder={p.specs[form.symbol]?.mark_price?.toFixed(2)}
-                     onChange={(e) => set({ limit_price: e.target.value })} />
-            </Field>
-          )}
-          <label className="flex h-9 items-center gap-2 self-end">
-            <input type="checkbox" className="size-4 accent-brand" checked={form.reduce_only} onChange={(e) => set({ reduce_only: e.target.checked })} />
-            Reduce-only
-          </label>
-          <span className={cn('self-end pb-2 text-right text-xs text-muted-foreground', !limit && 'sm:col-span-2')}>
-            {cv ? <Prose>{sizeN > 0 ? `= ${coin(sizeN * cv)} ${und}` : `1 contract = ${cv} ${und}`}</Prose> : ''}
-          </span>
-          <Button type="submit" size="lg" disabled={!canSubmit}
-                  className={cn('col-span-full border font-semibold text-foreground', form.side === 'sell' ? 'border-block bg-block/20 hover:bg-block/30' : 'border-pass bg-pass/20 hover:bg-pass/30')}>
-            <span className="truncate">{busy ? 'Checking with the engine…' : `${form.side === 'sell' ? 'Sell' : 'Buy'} ${form.symbol} · ${limit ? 'limit' : 'market'}`}</span>
-          </Button>
-        </form>
+        {mode === 'agent' ? <AgentPanel agent={trader} contractValue={trader.proposal ? cvOf(trader.proposal.symbol) : undefined} underlying={p.approved.card.allowed_underlyings[0]} /> : (
+          <>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Fill the form with an example order">
+              {quick.map((q) => (
+                <Button key={q.label} variant="outline" size="sm" disabled={!q.ok} onClick={() => fillWith(q)}>
+                  <span><Prose>{q.label}</Prose></span>
+                </Button>
+              ))}
+            </div>
 
-        <OrderCheck order={order} />
+            {p.chain.status === 'error' && <ErrorNote onRetry={p.onRetryChain}>Options did not load. Perpetuals still work.</ErrorNote>}
+
+            <form className="grid grid-cols-2 gap-3 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); submit() }}>
+              <Field label="Symbol" className="col-span-2"><SymbolSelect value={form.symbol} onChange={(s) => set({ symbol: s })} chain={p.chain} /></Field>
+              <Field label="Side">
+                <select className="control" value={form.side} onChange={(e) => set({ side: e.target.value as 'buy' | 'sell' })}>
+                  <option value="buy">buy</option>
+                  <option value="sell">sell</option>
+                </select>
+              </Field>
+              <Field label="Size (contracts)">
+                <input className="control num" inputMode="numeric" value={form.size} placeholder="35" aria-invalid={form.size.trim() !== '' && !(Number.isInteger(sizeN) && sizeN > 0)} onChange={(e) => set({ size: e.target.value })} />
+              </Field>
+              <Field label="Type">
+                <select className="control" value={form.order_type} onChange={(e) => set({ order_type: e.target.value as OrderForm['order_type'] })}>
+                  <option value="market_order">market</option>
+                  <option value="limit_order">limit</option>
+                </select>
+              </Field>
+              {limit && (
+                <Field label="Limit price ($)">
+                  <input className="control num" inputMode="decimal" value={form.limit_price} placeholder={p.specs[form.symbol]?.mark_price?.toFixed(2)}
+                         onChange={(e) => set({ limit_price: e.target.value })} />
+                </Field>
+              )}
+              <label className="flex h-9 items-center gap-2 self-end">
+                <input type="checkbox" className="size-4 accent-brand" checked={form.reduce_only} onChange={(e) => set({ reduce_only: e.target.checked })} />
+                Reduce-only
+              </label>
+              <span className={cn('self-end pb-2 text-right text-xs text-muted-foreground', !limit && 'sm:col-span-2')}>
+                {cv ? <Prose>{sizeN > 0 ? `= ${coin(sizeN * cv)} ${und}` : `1 contract = ${cv} ${und}`}</Prose> : ''}
+              </span>
+              <Button type="submit" size="lg" disabled={!canSubmit}
+                      className={cn('col-span-full border font-semibold text-foreground', form.side === 'sell' ? 'border-block bg-block/20 hover:bg-block/30' : 'border-pass bg-pass/20 hover:bg-pass/30')}>
+                <span className="truncate">{busy ? 'Checking with the engine…' : `${form.side === 'sell' ? 'Sell' : 'Buy'} ${form.symbol} · ${limit ? 'limit' : 'market'}`}</span>
+              </Button>
+            </form>
+          </>
+        )}
+
+        {trader.verdict && mode === 'agent' && decided && (
+          <p role="status" className={cn('text-base font-semibold', trader.verdict.decision === 'ALLOW' ? 'text-pass' : 'text-brand-2')}>{agentOutcome(trader.verdict)}</p>
+        )}
+        {(mode === 'manual' || trader.proposal) && <OrderCheck order={order} />}
 
         <BudgetMeters approved={p.approved} usedCoin={p.usedCoin} last={p.last?.result ?? null} pending={order.pending} />
       </div>

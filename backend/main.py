@@ -254,6 +254,32 @@ async def check(request: Request, sid: SessionHeader, body: CheckIn) -> dict:
     return {"result": result, "explanation": explanation, "used_coin": s.used_coin, "log_entry": entry}
 
 
+class ProposeIn(BaseModel):
+    message: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/api/agent/propose")
+async def propose(request: Request, sid: SessionHeader, body: ProposeIn) -> dict:
+    """Ask the AI trading agent for one order. It is only a proposal: nothing is checked, logged or sent here."""
+    s = session(request, sid)
+    if not s.card:
+        raise HTTPException(409, "Approve a mandate card first")
+    und = s.card.allowed_underlyings[0]
+    d = delta(request)
+    market, listed, tickers = await asyncio.gather(
+        quotes(request, {f"{und}USD"} | {leg.symbol for leg in s.legs}), d.option_products(und), d.option_tickers(und))
+    chain = option_chain(listed, tickers, max_expiries=2, strikes_per_expiry=8)
+    products = [{"symbol": q.symbol, "kind": q.kind, "contract_value": q.contract_value} for q in market.values()]
+    products += [{"symbol": o["symbol"], "kind": o["kind"], "contract_value": o["contract_value"], "strike": o["strike"]}
+                 for e in chain["expiries"] for o in e["options"] if o["symbol"] not in market]
+    position = [{"symbol": leg.symbol, "size": f"{'long' if leg.qty_coin > 0 else 'short'} {abs(leg.qty_coin):g} {market[leg.symbol].underlying}"}
+                for leg in s.legs]
+    order = await advisor(request).propose(s.card, position, body.message, products)
+    if order is None:
+        raise HTTPException(503, "AI agent unavailable")
+    return {**order.model_dump(), "source": "ai"}
+
+
 class FillIn(BaseModel):
     seq: int = Field(ge=1)
 

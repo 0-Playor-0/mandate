@@ -21,6 +21,8 @@ export interface OrderContext {
 
 export const EMPTY_ORDER: OrderForm = { symbol: 'ETHUSD', side: 'sell', size: '', order_type: 'market_order', limit_price: '', reduce_only: false }
 
+const keyOf = (form: OrderForm, scenario: Scenario) => JSON.stringify([form, scenario])
+
 export function useOrder(p: OrderContext) {
   const now = useNow()
   const [form, setForm] = useState<OrderForm>(EMPTY_ORDER)
@@ -36,7 +38,7 @@ export function useOrder(p: OrderContext) {
     setForm((f) => ({ ...f, ...patch }))
   }
 
-  const key = JSON.stringify([form, p.scenario])
+  const key = keyOf(form, p.scenario)
   const decided = answer && answer.key === key && answer.approved === approved ? answer.result : null
   const preview: Preview = approved
     ? previewForm(form, p.rows, approved, p.usedCoin, p.specs, p.scenario, now)
@@ -45,18 +47,21 @@ export function useOrder(p: OrderContext) {
   const missingPrice = preview.status === 'loading' ? needed.find((s) => !p.specs[s] && p.specErrors[s]) : undefined
   const canSubmit = !busy && preview.status !== 'idle' && preview.status !== 'invalid'
 
-  async function submit(): Promise<CheckResult | null> {
-    if (!approved || !canSubmit) return null
+  const submit = () => (canSubmit ? place(form) : Promise.resolve(null))
+
+  /** Sends an order to the engine. The form is set to it first, so the page shows what was checked. */
+  async function place(f: OrderForm): Promise<CheckResult | null> {
+    if (!approved || busy) return null
     setBusy(true)
     setError(null)
     try {
       const order = {
-        symbol: form.symbol, side: form.side, size: form.size.trim(), order_type: form.order_type,
-        limit_price: form.order_type === 'limit_order' ? form.limit_price.trim() || null : null,
-        reduce_only: form.reduce_only,
+        symbol: f.symbol, side: f.side, size: f.size.trim(), order_type: f.order_type,
+        limit_price: f.order_type === 'limit_order' ? f.limit_price.trim() || null : null,
+        reduce_only: f.reduce_only,
       }
       const r = await api<CheckResponse>('/api/order/check', 'POST', { order, scenario: p.scenario })
-      setAnswer({ key, approved, result: r.result })
+      setAnswer({ key: keyOf(f, p.scenario), approved, result: r.result })
       p.onChecked(r)
       toast(
         <span className="flex items-center gap-2"><DecisionBadge decision={r.result.decision} /> <SourceTag source={r.explanation.source} /></span>,
@@ -75,7 +80,7 @@ export function useOrder(p: OrderContext) {
   return {
     /** The budgets' view of the order being typed; null once the engine has decided it. */
     pending: !decided && 'risk' in preview ? preview.risk : null,
-    form, set, preview, decided, busy, error, canSubmit, submit, now,
+    form, set, preview, decided, busy, error, canSubmit, submit, place, now,
     priceError: missingPrice && { symbol: missingPrice, message: p.specErrors[missingPrice], retry: () => p.ensureSpec(missingPrice) },
   }
 }

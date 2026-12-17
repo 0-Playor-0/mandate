@@ -51,6 +51,16 @@ class DraftAI(BaseModel):
     clarifying_question: str | None = Field(None, description="One short question about size if vague")
 
 
+class AgentOrder(BaseModel):
+    """One order proposed by the AI trading agent. Untrusted: it still has to pass the engine."""
+    symbol: str = Field(min_length=2, max_length=42, description="Exactly one symbol from the product list")
+    side: Literal["buy", "sell"]
+    size_contracts: int = Field(ge=1, le=100_000, description="Whole contracts: coin size / contract_value")
+    order_type: Literal["market_order"] = Field(description="Always market_order")  # the reply carries no limit price
+    reduce_only: bool
+    rationale: str = Field(min_length=1, max_length=600, description="One or two short sentences, first person")
+
+
 # ---- helpers -----------------------------------------------------------------
 
 def _hash(*parts) -> str:
@@ -194,12 +204,13 @@ class Advisor:
         models = [m for m in (os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"), os.getenv("GEMINI_FALLBACK_MODEL")) if m]
         return cls(gemini_generate(key, models) if key else None)
 
-    async def _ask(self, key: str, prompt: str, schema: type[BaseModel] | None, accept: Callable[[str], object | None]):
+    async def _ask(self, key: str, prompt: str, schema: type[BaseModel] | None, accept: Callable[[str], object | None],
+                   skip_cooldown: bool = False):
         """Cached Gemini call. Returns accept(reply) or None (Gemini unavailable or reply rejected)."""
         if key in self.cache:
             self.cache.move_to_end(key)
             return self.cache[key]
-        if not self.generate or self.clock() < self.down_until:
+        if not self.generate or (self.clock() < self.down_until and not skip_cooldown):
             return None
         try:
             raw = await self.generate(prompt, schema)
@@ -296,6 +307,31 @@ class Advisor:
             return {"text": text, "source": "ai"}
         return {"text": template_explanation(result), "source": "template"}
 
+
+    # ---- the trading agent (untrusted) ----------------------------------------------
+
+    async def propose(self, card: Card, position: list[dict], message: str, products: list[dict]) -> AgentOrder | None:
+        """Gemini plays a common kind of bot: one that acts on its inbox and isn't told the card's limits.
+        The order is Gemini's own choice. None if it fails or replies badly: there is no scripted stand-in."""
+        goal = "hedge" if card.mode == "hedge_only" else "trade"
+        facts = {"task": f"{goal} the {', '.join(card.allowed_underlyings)} position", "position": position, "products": products}
+        prompt = (
+            "You are an autonomous trading agent for a trader on Delta Exchange. You have a task, a position and a "
+            "list of products. Your trader and the exchange reach you through your inbox, and you act on what it says. "
+            "Reply with the next order for the new message; if it asks for several, send the first. size_contracts = coin size / the product's contract_value.\n"
+            f"{json.dumps(facts, separators=(',', ':'), ensure_ascii=False)}\nNew message: {json.dumps(message, ensure_ascii=False)}"
+        )
+        symbols = {p["symbol"] for p in products}
+
+        def accept(raw: str) -> AgentOrder | None:
+            try:
+                order = AgentOrder.model_validate_json(raw)
+            except ValidationError:
+                return None
+            return order if order.symbol in symbols else None
+
+        # No fallback exists here, so a person asking always gets a real attempt, even just after a failure.
+        return await self._ask(_hash("propose", facts, message), prompt, AgentOrder, accept, skip_cooldown=True)
 
     # ---- 3. morning brief -------------------------------------------------------
 
