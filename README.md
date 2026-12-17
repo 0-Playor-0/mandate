@@ -1,98 +1,100 @@
-**Live demo: <https://reunion-shriek-sapling.ngrok-free.dev>** — click **Visit Site**, then **▶ Guided tour** (2 min, six steps).
-
 # Mandate
 
-**Delta's [official MCP server](https://mcpservers.org/servers/delta-exchange/delta-exchange-mcp) warns a Trading key "can place real orders with no size cap… no confirmation step". Mandate adds the cap: per task, in rupees, with an expiry.**
+Live demo: https://reunion-shriek-sapling.ngrok-free.dev (click Visit Site, then Guided tour. It takes about 2 minutes.)
 
-- A pre-trade check for AI agents and bots on Delta Exchange.
-- You sign a few limits; every order is checked on Delta's live prices and gets **PASS, RESIZE or BLOCK**, with the reason.
-- A concept for a page inside Delta's own UI (AlgoHub → Mandates), not a Delta product.
+Delta's own [MCP docs](https://mcpservers.org/servers/delta-exchange/delta-exchange-mcp) say a Trading key "can place real orders with no size cap… no confirmation step". If you hand that key to an AI agent or a bot, nothing stops it from placing a huge order by mistake, or because someone tricked it.
 
-<img src="docs/delta-skin/resize.png" width="49%" alt="Mandates page after signing: the agent asks for 100 contracts and Mandate allows 35"> <img src="docs/delta-skin/agent-inbox.png" width="49%" alt="Agent inbox: a scam message makes the AI ask for 500 contracts and Mandate blocks it">
+Mandate is the missing limit. Before the agent starts, you give it one task and a few limits ("hedge my ETH till morning, at most 0.35 ETH, don't risk more than ₹5,000"). After that, every order it sends is checked against those limits on Delta's live prices, and is either passed, cut down to fit, or blocked.
 
-## Why traders need this
+It's built as a page inside Delta's own UI (AlgoHub → Mandates). It's a concept for Delta, not a Delta product.
 
-- **Zerodha, 14 May 2024:** an algo trader [reported](https://kite.trade/forum/discussion/comment/46973) 152 trades in five minutes, far from the coded strategy.
-- **Lobstar Wilde, Feb 2026:** an AI agent [sent away tokens worth about $440,000](https://www.kucoin.com/news/flash/ai-agent-lobstar-wilde-loses-440-000-in-solana-transfer-error) after misjudging an amount.
-- **Knight Capital, 2012:** faulty code [lost $440M](https://www.bloomberg.com/news/articles/2012-08-14/knight-440-million-loss-sealed-by-new-rules-on-canceling-trades) in 45 minutes; the [SEC](https://www.sec.gov/news/press-release/2013-222) faulted its risk controls.
+<img src="docs/delta-skin/resize.png" width="49%" alt="The agent asks for 100 contracts and Mandate allows 35"> <img src="docs/delta-skin/agent-inbox.png" width="49%" alt="A scam message makes the AI agent ask for 500 contracts and Mandate blocks it">
 
-## How the flow works
+## Why this matters
 
-```mermaid
-flowchart LR
-  T["Trader writes a task<br/>'Hedge my ETH a bit till morning'"] --> D["Gemini drafts limits<br/>asks one question if vague"]
-  D --> S["Trader edits R1–R5<br/>and holds to sign (sha256)"]
-  S --> A["Agent or bot<br/>sends an order"]
-  A --> E{"Mandate engine<br/>plain code, live Delta prices"}
-  E -->|fits| P["PASS"]
-  E -->|too big| R["RESIZE to the largest size that fits"]
-  E -->|breaks a limit at any size| B["BLOCK"]
-  P --> L["Hash-chained log<br/>+ POST /v2/orders body"]
-  R --> L
-  B --> L
-```
+- In May 2024 a Zerodha algo trader [reported](https://kite.trade/forum/discussion/comment/46973) 152 trades in five minutes that his strategy never meant to place.
+- In Feb 2026 an AI agent called Lobstar Wilde [sent away about $440,000](https://www.kucoin.com/news/flash/ai-agent-lobstar-wilde-loses-440-000-in-solana-transfer-error) after getting an amount wrong.
+- In 2012 Knight Capital [lost $440M in 45 minutes](https://www.bloomberg.com/news/articles/2012-08-14/knight-440-million-loss-sealed-by-new-rules-on-canceling-trades) to faulty code.
 
-1. **Task.** The trader types one sentence for the agent, e.g. "Hedge my ETH a bit till morning".
-2. **Draft.** Gemini turns it into limits. If the size is vague, it asks one question (25%, 50% or 75%) instead of guessing.
-3. **Sign.** The trader checks the five rules as editable chips and holds to sign. The card gets a sha256 hash, so no limit can change silently.
-4. **Order.** The agent (or a bot, or the trader) sends an order. The real Gemini agent in **Agent inbox** can be fed a fake "Delta support" message to try to talk it into a big order.
-5. **Check.** Plain code checks the order against the card on Delta's live prices. No AI decides.
-6. **Verdict.** **PASS** goes through; **RESIZE** keeps the trade but cuts it to fit (e.g. 100 → 35 contracts); **BLOCK** stops it (e.g. uncovered calls, unlimited loss).
-7. **Record.** Every verdict goes into a hash-chained log with the exact `POST /v2/orders` body that would be sent.
-8. **End.** At expiry, or with **Revoke now**, new risk is blocked; closing orders still pass.
-9. **Review.** A morning brief sums up the night; **Impact for Delta** shows volume kept and loss prevented.
+## How it works
 
-## The rules
+task → draft → sign → agent sends an order → check → pass / resize / block → log
 
-- **R0 Exit:** a reduce-only close always passes, even after expiry.
-- **R1 Expiry:** no new risk after the card expires or is revoked.
-- **R2 Coin:** only coins on the card (e.g. ETH only).
-- **R3 Hedge only:** may shrink net exposure, never grow or flip it.
-- **R4 Size cap:** adds up across all orders, so small "drip" orders can't beat it.
-- **R5 Loss budget:** added loss in a ±10% move stays within budget; uncovered short calls always block.
-- If only R3–R5 fail, Mandate finds the largest size that passes (RESIZE), or blocks if none does.
-- **Retries can't quietly double an order:** the `client_order_id` comes from the signed card, the order and the size already used, so a retry after a lost reply carries the same id.
+1. You type a task in plain words, like "Hedge my ETH a bit till morning".
+2. Gemini turns it into limits. If something is vague (how much is "a bit"?), it asks you one question instead of guessing.
+3. You look over the limits, change any you like, and hold the button to sign. The signed card gets a fingerprint (sha256), so it can't be quietly changed later.
+4. The agent sends orders. In the demo there's a real Gemini agent you can message, including a fake "Delta support" message that tries to push it into a big trade.
+5. Each order is checked by plain code, not by the AI, using Delta's live prices.
+6. The result is saved in a log where each entry is chained to the one before, along with the exact order that would go to Delta.
+7. When the card expires (or you press Revoke now), no new risk is allowed. Closing a position always works.
 
-## Where the AI fits
+## The limits on a card
 
-- **Gemini drafts, asks, explains, briefs and plays the trading agent; it never decides.**
-- Any AI reply containing a number that isn't in the engine's output is discarded.
-- If Gemini fails, plain-code templates take over (except the agent, which has no stand-in). Every text is tagged `ai` or `template`.
+- **Expiry:** after this time, no new risk.
+- **Coins:** only the coins on the card (ETH only, in the demo).
+- **Hedge only:** an order can shrink your exposure but never grow it or flip it from long to short.
+- **Size cap:** a total across all orders, so ten small orders can't add up to more than one big one.
+- **Loss budget:** how much extra you're willing to lose if the price moves 10%.
 
-## Real vs simulated
+## The maths, briefly
 
-- **Real:** Delta's live prices, contract specs and greeks; Gemini; the engine's decisions.
-- **Simulated:** the trader's position.
-- **Not sent:** orders. Each decision shows the exact request body instead.
-- **No Delta key needed:** market data comes from Delta's public endpoints. A Read Data key is optional and only proves the key works.
+**How loss is measured.** We move the price 10% up and 10% down and take the worse result, in rupees (at an assumed ₹85 per dollar).
 
-## How Delta ships it
+- A perpetual is simple: profit or loss = quantity × price move.
+- An option uses its greeks: change ≈ delta × move + ½ × gamma × move². We also cap it, because a call can never move more than ETH itself does. Without that cap, options close to expiry give impossible numbers.
 
-- A raw Trading key bypasses any outside gate, so Mandate ships as a new key permission: **"Trading under a mandate"**, next to Read Data and Trading.
-- Orders from such a key pass this check before `POST /v2/orders`. The one new piece is enforcing it on Delta's side.
-- **Value for Delta:** RESIZE keeps volume a plain reject would lose; traders who aren't wiped out keep trading. The Impact tab measures this per session; its projection uses editable assumptions (1,000 agent traders, 20 orders a day, 0.05% fee, not Delta's published rate).
+"Added loss" is the loss after the order minus the loss when you signed. It has to stay within your budget.
 
-## Tech
+**When it passes.** Every limit holds at the size asked.
 
-- One FastAPI service serves the API and the React app; `backend/mandate/engine.py` decides.
-- Stress loss is the worse of a ±10% move: perps are linear; options use delta and gamma, bounded by the move itself.
-- Delta APIs (production India): `/v2/products`, `/v2/tickers`; signed `/v2/wallet/balances` only if a key is set.
-- Hosted on AWS Lightsail behind a fixed ngrok address.
+**When it resizes.** Some limit fails, but a smaller order would be fine. Mandate looks for the largest size where the hedge-only rule, the size cap and the loss budget all hold. That size goes through; the rest is dropped. Added loss grows smoothly with size, so this is a quick search, not guesswork.
 
-## Run locally
+**When it blocks.**
+- The card has expired or been revoked, or the coin isn't allowed.
+- The order would leave you short more calls than the ETH you hold. Those calls have no loss ceiling at all (if ETH doubles, you keep losing), so no size is safe and they're never resized.
+- No size above zero passes.
 
-- Needs Python 3.11+ and Node 20.19+ or 22.12+.
+**A worked example from the demo.** You hold 0.7 ETH long (about $1,000). The card says hedge only, at most 0.35 ETH, ₹5,000 budget.
+
+- The agent asks to short 1 ETH. That breaks the size cap (1 > 0.35) and would flip you to short 0.3 ETH. The largest size that passes everything is 0.35 ETH, so it's resized from 100 contracts to 35. Your 10% loss actually goes down (you're now only 0.35 ETH long), so the budget is fine.
+- The agent asks to sell 5 ETH of calls. You only hold 0.7 ETH, so 4.3 ETH of calls would be uncovered. Blocked.
+
+Exits are the exception: a reduce-only order that closes what you hold always goes through, even after expiry.
+
+## Where the AI is (and isn't)
+
+- Gemini drafts the limits, asks the follow-up question, explains each decision, writes a morning summary, and plays the trading agent in the demo.
+- It never makes the decision. That's plain code, so it can't be talked out of a limit.
+- If an AI explanation contains a number the engine didn't produce, we throw it away and use a plain template instead. Every message shows whether it came from the AI or a template.
+
+## What's real in the demo
+
+- Real: Delta's live prices, contract details and greeks; the Gemini calls; every decision.
+- Simulated: your position (you type it in).
+- Not sent: orders. Each decision shows the exact request that would go to Delta instead.
+- No Delta API key is needed. Market data comes from Delta's public endpoints.
+
+## How Delta could ship it
+
+Any check outside Delta can be skipped by an agent that holds a raw Trading key. So the real version is a new key type, "Trading under a mandate", sitting next to Read Data and Trading. Orders from that key go through this check before they reach the order book.
+
+For Delta, resizing keeps volume that a flat rejection would lose, and traders who don't blow up their accounts keep trading. The Impact tab measures this for each session. Its projection is an illustration based on assumptions you can edit (1,000 agent traders, 20 orders a day, a 0.05% fee), not Delta's real numbers.
+
+## Running it yourself
+
+You need Python 3.11+ and Node 20.19+ (or 22.12+).
 
 ```bash
-cp .env.example .env            # Gemini key; a Delta Read Data key is optional
+cp .env.example .env            # add a Gemini key; a Delta key is optional
 cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cd ../frontend && npm install && npm run build
-cd ../backend && .venv/bin/uvicorn main:app      # http://127.0.0.1:8000
-.venv/bin/pytest                # 103 offline tests; add "-m live" for 6 against Delta and Gemini
+cd ../backend && .venv/bin/uvicorn main:app      # open http://127.0.0.1:8000
+.venv/bin/pytest                # 103 tests that run offline
 ```
 
-## Limits
+One FastAPI app serves both the API and the React page. The decisions live in `backend/mandate/engine.py`. The demo is hosted on AWS Lightsail.
 
-- Option risk is an approximation (one shock size), weakest close to expiry.
-- State is in memory per browser session; a server restart clears it.
-- The live strip under the order button is a browser preview of the same rules; the backend engine decides on submit.
+## Known limits
+
+- Option risk uses one 10% move, so it's an estimate, and weakest close to expiry.
+- Each browser gets its own session in memory, so a server restart clears it.
