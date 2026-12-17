@@ -78,6 +78,15 @@ function MandateLog({ log, onRetry, explanations }: { log: LogState; onRetry: ()
           </thead>
           <tbody>
             {rows.map((e) => {
+              if (e.kind === 'revoke') return (
+                <tr key={e.hash} className="border-t hover:bg-card">
+                  <td className={cn(TD, 'num text-xs text-muted-foreground')}>{istClock(e.time)}</td>
+                  <td className={cn(TD, 'font-medium text-block')} colSpan={6}>Mandate revoked: new risk blocked, closing orders still pass</td>
+                  <td className={cn(TD, 'num text-right text-xs')}>
+                    <button type="button" aria-label={`Entry ${e.seq} details`} onClick={() => setSelected(e)} className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                      <span className="text-muted-foreground">{e.prev_hash.slice(0, 6)} →</span> <span className="text-brand">{e.hash.slice(0, 6)}</span></button></td>
+                </tr>
+              )
               const blocked = e.decision === 'BLOCK', d = e.added_loss_inr ?? 0
               return (
                 <tr key={e.hash} className="border-t hover:bg-card">

@@ -16,7 +16,7 @@ Mandate is a pre-trade check for AI agents and bots on Delta Exchange. You sign 
 
 ## Makes trading systematic
 
-Rules are **set** before the session, **signed** (sha256), **enforced** by plain code, and **reviewed** in a hash-chained ledger.
+Rules are **set** before the session, **signed** (sha256), **enforced** by plain code, **ended** at expiry or with **Revoke now**, and **reviewed** in a hash-chained ledger. After the end, only closing orders pass: the stop button is built into the mandate.
 
 - **Options seller:** blocks short calls that would leave an uncovered, unlimited loss.
 - **Bot or AI-agent user:** gives the agent one task and a rupee budget, not a blank cheque.
@@ -57,6 +57,8 @@ One FastAPI service serves the API and the React app. `backend/mandate/engine.py
 
 If only R3–R5 fail, Mandate finds the largest size that passes (RESIZE), or blocks if none does. Uncovered calls always block.
 
+**Retries can't quietly double an order.** Each request body carries a `client_order_id` derived from the signed card, the order and the size already used, so an agent that retries after a lost reply sends the same id, which can be matched instead of filled twice.
+
 **AI (Gemini) drafts, explains, briefs and plays the trading agent; it never decides.** Any reply with a number that isn't in the engine's output is discarded. If Gemini fails, plain-code templates take over, except for the agent, which has no stand-in. Every text is tagged `ai` or `template`.
 
 **Delta APIs** (production India, read-only): `/v2/products`, `/v2/tickers` and signed `/v2/wallet/balances` (proves the key works).
@@ -70,7 +72,7 @@ cp .env.example .env            # Delta Read Data key and Gemini key, both optio
 cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cd ../frontend && npm install && npm run build
 cd ../backend && .venv/bin/uvicorn main:app      # http://127.0.0.1:8000
-.venv/bin/pytest                # 102 offline tests; add "-m live" for 6 against Delta and Gemini
+.venv/bin/pytest                # 103 offline tests; add "-m live" for 6 against Delta and Gemini
 ```
 
 To share it, run `./run_ngrok.sh --build` (needs `brew install ngrok` and your authtoken). The URL stays the same, and the app and tunnel restart by themselves.

@@ -130,7 +130,7 @@ export interface Scenario {
 
 export interface LogEntry {
   seq: number
-  kind: 'check' | 'fill'
+  kind: 'check' | 'fill' | 'revoke'
   time: string
   symbol: string
   side: string

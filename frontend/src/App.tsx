@@ -238,6 +238,19 @@ function Desk({ onReset }: { onReset: () => void }) {
     refreshLog()
   }
 
+  // Revoking ends the mandate now: new risk is blocked (R1), exits still pass (R0).
+  async function revokeMandate() {
+    if (!approved) return
+    setError(null)
+    try {
+      const r = await api<{ card: Card }>('/api/card/revoke', 'POST')
+      setApproved({ ...approved, card: { ...approved.card, expires_at: r.card.expires_at } })
+      refreshLog()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
   // A signed card can't change, so editing opens a copy of it; signing that replaces it.
   function editMandate() {
     if (!approved) return
@@ -388,7 +401,7 @@ function Desk({ onReset }: { onReset: () => void }) {
         <div className="flex min-h-0 min-w-0 flex-col">
           {!tour.active && <Checklist tasks={tasks} open={checklist} setOpen={setChecklist} />}
           {signed ? (
-            <SignedMandate approved={approved} usedCoin={usedCoin} last={last} pending={order.pending} rows={rows} specs={specs} onEdit={editMandate} demoing={tour.active} />
+            <SignedMandate approved={approved} usedCoin={usedCoin} last={last} pending={order.pending} rows={rows} specs={specs} onEdit={editMandate} onRevoke={revokeMandate} demoing={tour.active} />
           ) : (
             <CreateMandate step={step} setStep={(s) => { setError(null); setStep(s) }} rows={rows} setRows={setRows} status={position} onRetryPosition={() => setPositionAttempt((n) => n + 1)}
                            specs={specs} chain={chain} text={text} setText={setText} draft={draft} onDraft={runDraft} edit={edit} setEdit={setEdit} onSign={sign}

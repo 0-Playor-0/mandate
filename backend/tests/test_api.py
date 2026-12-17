@@ -164,3 +164,17 @@ def test_delta_down_gives_friendly_503(client):
     assert r.status_code == 503 and "Delta is slow or unreachable" in r.json()["detail"]
     h = client.get("/api/health").json()
     assert h["delta"]["reachable"] is False
+
+
+def test_revoke_blocks_new_risk_but_exits_pass(client):
+    assert client.post("/api/card/revoke", headers=H).status_code == 409   # nothing signed yet
+    ap = approve(client)
+    r = client.post("/api/card/revoke", headers=H).json()
+    assert r["log_entry"]["kind"] == "revoke" and r["log_entry"]["card_hash"] == ap["hash"]
+    new_risk = check(client, symbol="ETHUSD", side="sell", size=10).json()["result"]
+    assert new_risk["decision"] == "BLOCK"
+    assert next(x for x in new_risk["rules"] if x["id"] == "R1")["pass"] is False
+    exit_ = check(client, symbol="ETHUSD", side="sell", size=70, reduce_only=True).json()["result"]
+    assert exit_["decision"] == "ALLOW"
+    log = client.get("/api/log", headers=H).json()
+    assert log["chain_ok"] is True and log["entries"][0]["kind"] == "revoke"

@@ -202,9 +202,9 @@ const row = (id: string, k: string, v: ReactNode) => (
   </div>
 )
 
-export function SignedMandate({ approved, usedCoin, last, pending, rows, specs, onEdit, demoing }: {
+export function SignedMandate({ approved, usedCoin, last, pending, rows, specs, onEdit, onRevoke, demoing }: {
   approved: Approved; usedCoin: number; last: CheckResponse | null; pending: OrderRisk | null
-  rows: PositionRow[]; specs: Record<string, Snapshot>; onEdit: () => void; demoing: boolean
+  rows: PositionRow[]; specs: Record<string, Snapshot>; onEdit: () => void; onRevoke: () => void; demoing: boolean
 }) {
   const now = useNow()
   const { card } = approved
@@ -213,7 +213,11 @@ export function SignedMandate({ approved, usedCoin, last, pending, rows, specs, 
   return (
     <section className="flex min-h-0 flex-1 flex-col">
       <PanelHead title={<span className="flex items-center gap-2.5">Your mandate <span className="flex items-center gap-1 rounded-sm bg-pass/15 px-2 py-0.5 text-xs font-medium text-pass"><Check className="size-3.5" aria-hidden="true" /> Signed</span></span>}>
-        <Button variant="secondary" size="sm" onClick={onEdit}>Edit mandate</Button>
+        <span className="flex gap-2">
+          {left && <Button variant="ghost" size="sm" title="End this mandate now. New risk is blocked; closing orders still pass."
+            onClick={() => { if (window.confirm('Revoke this mandate now? New risk will be blocked; closing orders still pass.')) onRevoke() }}>Revoke now</Button>}
+          <Button variant="secondary" size="sm" onClick={onEdit}>Edit mandate</Button>
+        </span>
       </PanelHead>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-3">
         <div className="grid gap-2.5 xl:grid-cols-2">

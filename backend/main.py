@@ -232,6 +232,20 @@ async def approve_card(request: Request, sid: SessionHeader, body: ApproveIn) ->
     return {**session_view(s), "hash": h, "baseline_stress_inr": round(baseline, 2)}
 
 
+@app.post("/api/card/revoke")
+def revoke_card(request: Request, sid: SessionHeader) -> dict:
+    """Ends the mandate now. From here R1 blocks all new risk; reduce-only exits still pass (R0)."""
+    s = session(request, sid)
+    if not s.card:
+        raise HTTPException(409, "Approve a mandate card first")
+    now = datetime.now(timezone.utc)
+    if s.card.expires_at > now:
+        s.card = s.card.model_copy(update={"expires_at": now})
+    entry = ledger.append(s.log, {
+        "kind": "revoke", "time": now.isoformat(timespec="seconds"), "card_hash": s.card.approved_hash})
+    return {**session_view(s), "log_entry": entry}
+
+
 class CheckIn(BaseModel):
     order: Order
     scenario: Scenario = Scenario()
