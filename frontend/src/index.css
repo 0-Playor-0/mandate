@@ -116,3 +116,8 @@
   scrollbar-width: thin;
   scrollbar-color: var(--input) transparent;
 }
+
+/* Diagonal stripes in the current text colour. */
+@utility hatch {
+  background-image: repeating-linear-gradient(-45deg, currentColor 0 2px, transparent 2px 6px);
+}

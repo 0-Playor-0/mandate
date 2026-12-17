@@ -9,3 +9,5 @@ export function useNow(): number {
   }, [])
   return now
 }
+
+export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches

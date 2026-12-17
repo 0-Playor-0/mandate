@@ -6,10 +6,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 import { coin, inr, signed } from './api'
-import { hedgeReason, type Preview } from './preview'
-import type { Approved, CheckResponse, CheckResult, OrderForm, RiskState, Rule } from './types'
+import { OrderCheck, ruleDetail } from './CheckStrip'
+import type { Approved, CheckResponse, CheckResult, OrderForm, RiskState } from './types'
 import { DecisionBadge, Empty, ErrorNote, Field, Prose, StepHeading, SymbolSelect, type ChainState } from './ui'
-import { EMPTY_ORDER, useOrder, type OrderContext, type OrderState } from './useOrder'
+import { EMPTY_ORDER, useOrder, type OrderContext } from './useOrder'
 
 interface Props extends OrderContext {
   chain: ChainState
@@ -136,81 +136,6 @@ export default function OrderPanel(p: Props) {
           <Empty title="No decision yet">Submit an order to see the before and after risk, and how each rule voted.</Empty>
         )}
       </div>
-    </div>
-  )
-}
-
-const STRIP = {
-  PASS: 'border-pass/40 bg-pass/10',
-  RESIZE: 'border-resize/40 bg-resize/10',
-  BLOCK: 'border-block/40 bg-block/10',
-}
-
-/** The engine's rule detail, with a failed R3 put in plain English using the engine's own numbers. */
-function ruleDetail(x: Rule, und: string): string {
-  return x.id === 'R3' && x.pass === false ? hedgeReason(Number(x.numbers.net_before), Number(x.numbers.net_after), und) : x.detail
-}
-
-/** The failed rule that matters most: an unlimited loss first, otherwise the first one the engine lists. */
-function blockReason(r: CheckResult): string {
-  const failed = r.rules.filter((x) => x.pass === false)
-  const rule = failed.find((x) => x.numbers.unbounded === true) ?? failed[0]
-  return rule ? `${rule.id} · ${ruleDetail(rule, r.underlying)}` : 'Blocked'
-}
-
-/** What sits under a submit button: an error, or the check strip. */
-export function OrderCheck({ order: o }: { order: OrderState }) {
-  if (o.error) return <ErrorNote onRetry={o.submit}>{o.error}</ErrorNote>
-  if (o.priceError) return <ErrorNote onRetry={o.priceError.retry}>No live price for {o.priceError.symbol}: {o.priceError.message}</ErrorNote>
-  return <CheckStrip preview={o.preview} decided={o.decided} busy={o.busy} onAccept={o.submit} />
-}
-
-/** Live preview while editing; the engine's answer once the same order has been submitted. */
-function CheckStrip({ preview, decided, busy, onAccept }: { preview: Preview; decided: CheckResult | null; busy: boolean; onAccept: () => void }) {
-  const base = 'flex min-h-15 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border px-3 py-2'
-  if (decided) {
-    const d = decided.decision
-    return (
-      <div role="status" className={cn(base, STRIP[d === 'ALLOW' ? 'PASS' : d])}>
-        <div className="flex min-w-0 items-center gap-3">
-          <DecisionBadge decision={d} />
-          <span className="min-w-0">
-            <span className="block font-medium"><Prose>
-              {d === 'ALLOW' ? `${decided.final_size_contracts} contracts ready to send`
-                : d === 'RESIZE' ? `${decided.final_size_contracts} contracts ready to send instead of ${decided.original_size_contracts}`
-                : blockReason(decided)}
-            </Prose></span>
-            <span className="block text-xs text-muted-foreground">
-              {d === 'BLOCK' ? 'Engine decision: nothing reaches Delta' : 'Engine decision, recorded in the ledger'}
-            </span>
-          </span>
-        </div>
-      </div>
-    )
-  }
-  if (preview.status === 'idle' || preview.status === 'loading' || preview.status === 'invalid') {
-    return (
-      <div role="status" className={cn(base, 'border-dashed border-input text-muted-foreground')}>
-        <span><Prose>{preview.message}</Prose></span>
-      </div>
-    )
-  }
-  return (
-    <div role="status" className={cn(base, STRIP[preview.status])}>
-      <div className="flex min-w-0 flex-1 basis-72 items-center gap-3">
-        <DecisionBadge decision={preview.status === 'PASS' ? 'ALLOW' : preview.status} />
-        <span className="min-w-0">
-          <span className="block font-medium">
-            <Prose>{preview.status === 'PASS' ? `All ${preview.asked} contracts fit your mandate` : preview.reason}</Prose>
-          </span>
-          <span className="block text-xs text-muted-foreground">Live preview. The engine decides when you submit.</span>
-        </span>
-      </div>
-      {preview.status === 'RESIZE' && (
-        <Button size="sm" className="grow bg-resize text-background hover:bg-resize/90" disabled={busy} onClick={onAccept}>
-          <span>Place <span className="num">{preview.final}</span> instead of <span className="num">{preview.asked}</span></span>
-        </Button>
-      )}
     </div>
   )
 }
