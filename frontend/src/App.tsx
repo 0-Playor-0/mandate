@@ -3,6 +3,7 @@ import { MotionConfig } from 'motion/react'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
+import { useNow } from '@/lib/hooks'
 import { api, coin } from './api'
 import DeltaConcept from './DeltaConcept'
 import { Header, type HealthState } from './Header'
@@ -11,7 +12,8 @@ import OpsView from './OpsView'
 import OrderPanel, { type AgentHandle, type QuickLabel } from './OrderPanel'
 import { DescribeStep, QuestionStep, ReviewStep, type Busy, type PositionStatus } from './PlanSteps'
 import { toLegs } from './preview'
-import { FeedStatus, ScenarioControls, Stepper, type Step, type StepInfo } from './Rail'
+import { ScenarioControls, Stepper, type Step, type StepInfo } from './Rail'
+import { StatusBar } from './StatusBar'
 import type { Approved, Card, Chain, CheckResponse, CheckResult, Draft, Health, LogEntry, PositionRow, Scenario, Snapshot, Source, Value } from './types'
 import type { ChainState } from './ui'
 import { DemoCaption, useDemo, type DemoTools } from './useDemo'
@@ -38,6 +40,8 @@ export default function App() {
   const [positionAttempt, setPositionAttempt] = useState(0)
   const [specs, setSpecs] = useState<Record<string, Snapshot>>({})
   const [specErrors, setSpecErrors] = useState<Record<string, string>>({})
+  const [priceAt, setPriceAt] = useState<number | null>(null) // when the last ETHUSD price arrived
+  const now = useNow()
   const [chain, setChain] = useState<ChainState>({ status: 'loading', chain: null })
   const [scenario, setScenario] = useState<Scenario>(DEFAULT_SCENARIO)
 
@@ -70,7 +74,10 @@ export default function App() {
     pending.current.add(symbol)
     setSpecErrors((m) => Object.fromEntries(Object.entries(m).filter(([s]) => s !== symbol)))
     api<Snapshot>(`/api/market/${encodeURIComponent(symbol)}`)
-      .then((s) => setSpecs((m) => ({ ...m, [symbol]: s })))
+      .then((s) => {
+        setSpecs((m) => ({ ...m, [symbol]: s }))
+        if (symbol === 'ETHUSD') setPriceAt(Date.now())
+      })
       .catch((e) => {
         pending.current.delete(symbol)
         setSpecErrors((m) => ({ ...m, [symbol]: (e as Error).message }))
@@ -94,6 +101,7 @@ export default function App() {
           .then((s) => {
             pending.current.add(symbol)
             setSpecs((m) => ({ ...m, [symbol]: s }))
+            if (symbol === 'ETHUSD') setPriceAt(Date.now())
             setSpecErrors((m) => (symbol in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== symbol)) : m))
           })
           .catch((e) => setSpecErrors((m) => ({ ...m, [symbol]: (e as Error).message })))
@@ -334,7 +342,6 @@ export default function App() {
           <aside className="scroll-thin flex flex-col gap-5 rounded-lg border bg-card p-2.25 lg:min-h-0 lg:overflow-y-auto">
             <Stepper steps={steps} current={step} onSelect={(s) => { setError(null); setStep(s) }} />
             <div className="border-t px-2 pt-4"><ScenarioControls scenario={scenario} setScenario={setScenario} /></div>
-            <div className="mt-auto border-t px-2 pt-4 pb-1"><FeedStatus health={health} /></div>
           </aside>
 
           <div ref={center} className="scroll-thin rounded-lg border bg-card p-3.75 lg:min-h-0 lg:overflow-y-auto">
@@ -366,10 +373,12 @@ export default function App() {
         <DeltaConcept key={epoch} order={orderContext} last={last} log={log} onEditMandate={editMandate} />
       </TabsContent>
 
+      <StatusBar health={health} now={now} feed={{ mark: specs.ETHUSD?.mark_price ?? null, at: priceAt, failing: 'ETHUSD' in specErrors }} />
+
       {demo.caption && <DemoCaption text={demo.caption} />}
 
       {/* Sized to sit inside the ledger column, clear of the order panel. */}
-      <Toaster className={tab === 'inside-delta' ? 'delta-concept' : undefined} position={tab === 'inside-delta' ? 'bottom-left' : 'bottom-right'} closeButton offset={28} style={{ '--width': '18rem' } as React.CSSProperties} />
+      <Toaster className={tab === 'inside-delta' ? 'delta-concept' : undefined} position={tab === 'inside-delta' ? 'bottom-left' : 'bottom-right'} closeButton offset={{ bottom: 48, right: 24, left: 24 }} style={{ '--width': '18rem' } as React.CSSProperties} />
     </Tabs>
     </MotionConfig>
   )

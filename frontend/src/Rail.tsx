@@ -1,7 +1,6 @@
-// Left column: the four steps, the stress scenario every check uses, and live feed status.
+// Left column: the four steps and the stress scenario every check uses.
 import { Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import type { HealthState } from './Header'
 import type { Scenario } from './types'
 import { Prose } from './ui'
 
@@ -62,36 +61,5 @@ export function ScenarioControls({ scenario, setScenario }: { scenario: Scenario
                onChange={(e) => setScenario({ ...scenario, usd_inr: Number(e.target.value) || 0 })} />
       </label>
     </div>
-  )
-}
-
-function Feed({ tone, label, value }: { tone: 'ok' | 'warn' | 'bad' | 'idle'; label: string; value: string }) {
-  const dot = { ok: 'bg-pass', warn: 'bg-resize', bad: 'bg-block', idle: 'bg-input' }[tone]
-  return (
-    <div className="flex items-start gap-2">
-      <span className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', dot)} />
-      <div className="min-w-0">
-        <dt className="text-xs text-muted-foreground">{label}</dt>
-        <dd className="truncate text-xs" title={value}><Prose>{value}</Prose></dd>
-      </div>
-    </div>
-  )
-}
-
-export function FeedStatus({ health: { status, health } }: { health: HealthState }) {
-  if (!health) {
-    return (
-      <dl className="flex flex-col gap-2">
-        <Feed tone={status === 'loading' ? 'idle' : 'bad'} label="Live feeds" value={status === 'loading' ? 'Checking…' : 'Server unreachable, retrying'} />
-      </dl>
-    )
-  }
-  const g = health.gemini
-  return (
-    <dl className="flex flex-col gap-2">
-      <Feed tone={health.delta.reachable ? 'ok' : 'bad'} label="Delta prices" value={health.delta.reachable ? health.delta.detail : 'Unreachable'} />
-      <Feed tone={g.configured && !g.cooling_down ? 'ok' : 'warn'} label="AI advisor"
-            value={!g.configured ? 'Off: using templates' : g.cooling_down ? 'Busy: using templates' : g.model} />
-    </dl>
   )
 }
