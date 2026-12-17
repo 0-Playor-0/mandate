@@ -22,9 +22,10 @@ interface Props {
   last: CheckResponse | null
   log: LogState
   onEditMandate: () => void
+  onTyping: (typing: boolean) => void
 }
 
-export default function DeltaConcept({ order, last, log, onEditMandate }: Props) {
+export default function DeltaConcept({ order, last, log, onEditMandate, onTyping }: Props) {
   const [screen, setScreen] = useState<Screen>('keys')
   return (
     <div className="delta-concept flex h-full flex-col bg-background text-foreground">
@@ -48,7 +49,7 @@ export default function DeltaConcept({ order, last, log, onEditMandate }: Props)
         <ApiKeys approved={order.approved} onEdit={onEditMandate} />
       </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" hidden={screen !== 'ticket'}>
-        <Ticket order={order} last={last} log={log} onEdit={onEditMandate} />
+        <Ticket order={order} last={last} log={log} onEdit={onEditMandate} onTyping={onTyping} />
       </div>
     </div>
   )
@@ -177,7 +178,7 @@ function MarketBar({ spec, error }: { spec?: Snapshot; error?: string }) {
     <div className="flex flex-wrap items-center gap-x-8 gap-y-2 border-b px-5 py-3">
       <h1 className="text-base font-semibold">{SYMBOL}</h1>
       {spec ? (
-        <span className={cn('num text-lg font-semibold', seen.up ? 'text-pass' : 'text-block')} title="Mark price, refreshed every 5 seconds">{price(spec.mark_price)}</span>
+        <span className={cn('num text-lg font-semibold', seen.up ? 'text-pass' : 'text-block')} title="Mark price, refreshed every 15 seconds while a mandate is signed or an order is typed">{price(spec.mark_price)}</span>
       ) : <span className="text-muted-foreground">{error ? 'Price unavailable, retrying' : 'Loading price…'}</span>}
       <dl className="flex flex-wrap gap-x-8 gap-y-2">
         {stats.map(([k, v]) => <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="num text-xs">{v}</dd></div>)}
@@ -187,9 +188,14 @@ function MarketBar({ spec, error }: { spec?: Snapshot; error?: string }) {
   )
 }
 
-function Ticket({ order: ctx, last, log, onEdit }: Omit<Props, 'onEditMandate'> & { onEdit: () => void }) {
+function Ticket({ order: ctx, last, log, onEdit, onTyping }: Omit<Props, 'onEditMandate'> & { onEdit: () => void }) {
   const order = useOrder(ctx)
   const { form, set } = order
+  const typing = form.size.trim() !== ''
+  useEffect(() => {
+    onTyping(typing)
+    return () => onTyping(false)
+  }, [typing, onTyping])
   const spec = ctx.specs[SYMBOL]
   const cv = spec?.contract_value
   const held = toLegs(ctx.rows).filter((l) => l.symbol === SYMBOL && Number.isFinite(l.qty)).reduce((t, l) => t + l.qty, 0)

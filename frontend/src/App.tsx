@@ -3,7 +3,7 @@ import { MotionConfig } from 'motion/react'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
-import { useNow } from '@/lib/hooks'
+import { useActive, useNow } from '@/lib/hooks'
 import { api, coin } from './api'
 import { agentOutcome } from './AgentPanel'
 import DeltaConcept from './DeltaConcept'
@@ -27,7 +27,10 @@ const tabFromHash = (): Tab => {
   const h = window.location.hash.slice(1)
   return h === 'ops' || h === 'inside-delta' ? h : 'trade'
 }
-const PRICE_POLL_MS = 5000 // the backend caches tickers for 3 s
+const PRICE_POLL_MS = 15_000
+const MIN_REFETCH_MS = 3000 // the backend caches tickers this long
+const HEALTH_POLL_MS = 120_000
+const HEALTH_MIN_MS = 30_000
 const EMPTY_LOG: LogState = { status: 'ready', entries: [], chain_ok: true }
 
 const verdict = (r: CheckResult) =>
@@ -65,52 +68,69 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [epoch, setEpoch] = useState(0) // bumps on reset to clear panel-local state
-  const pending = useRef(new Set<string>()) // symbols loaded or loading
-  const refreshing = useRef(new Set<string>()) // symbols with a poll in flight
+  const [typing, setTyping] = useState(false) // an order is being typed on the Inside Delta ticket
+  const askedAt = useRef<Record<string, number>>({}) // when each symbol's price was last asked for
+  const healthAt = useRef(0)
   const orderSymbol = useRef('ETHUSD')
   const center = useRef<HTMLDivElement>(null)
 
-  const ensureSpec = useCallback((symbol: string) => {
-    if (pending.current.has(symbol)) return
-    pending.current.add(symbol)
-    setSpecErrors((m) => Object.fromEntries(Object.entries(m).filter(([s]) => s !== symbol)))
-    api<Snapshot>(`/api/market/${encodeURIComponent(symbol)}`)
-      .then((s) => {
+  /** Gets fresh prices. A failure keeps the last price and records the error. */
+  const fetchPrices = useCallback(async (symbols: Iterable<string>): Promise<Record<string, Snapshot>> => {
+    const fresh: Record<string, Snapshot> = {}
+    await Promise.all([...new Set(symbols)].map(async (symbol) => {
+      if (Date.now() - (askedAt.current[symbol] ?? 0) < MIN_REFETCH_MS) return
+      askedAt.current[symbol] = Date.now()
+      try {
+        const s = await api<Snapshot>(`/api/market/${encodeURIComponent(symbol)}`)
+        fresh[symbol] = s
         setSpecs((m) => ({ ...m, [symbol]: s }))
         if (symbol === 'ETHUSD') setPriceAt(Date.now())
-      })
-      .catch((e) => {
-        pending.current.delete(symbol)
+        setSpecErrors((m) => (symbol in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== symbol)) : m))
+      } catch (e) {
+        delete askedAt.current[symbol] // a retry may ask again at once
         setSpecErrors((m) => ({ ...m, [symbol]: (e as Error).message }))
-      })
+      }
+    }))
+    return fresh
   }, [])
+
+  /** Loads a symbol's price unless a recent one is already here. */
+  const ensureSpec = useCallback((symbol: string) => {
+    if (Date.now() - (askedAt.current[symbol] ?? 0) >= PRICE_POLL_MS) fetchPrices([symbol])
+  }, [fetchPrices])
 
   const watchOrderSymbol = useCallback((symbol: string) => {
     orderSymbol.current = symbol
     ensureSpec(symbol)
   }, [ensureSpec])
 
-  // Keep prices live for everything the preview uses: the position, the order being typed, and ETHUSD.
-  // A failed poll keeps the last price and records the error; the next one retries.
+  // Poll prices only when someone is there to see them and they matter: a mandate is signed or an order is being
+  // typed, on a tab that shows it. (Until a first price has arrived, keep trying.) Turning on fetches at once.
+  const active = useActive()
+  const pricesLive = active && (!specs.ETHUSD || (tab !== 'ops' && (!!approved || typing)))
+  const heldSymbols = useRef<string[]>([])
+  useEffect(() => { heldSymbols.current = rows.map((r) => r.symbol) }, [rows])
   useEffect(() => {
-    const t = setInterval(() => {
-      if (document.hidden) return
-      for (const symbol of new Set(['ETHUSD', orderSymbol.current, ...rows.map((r) => r.symbol)])) {
-        if (refreshing.current.has(symbol)) continue
-        refreshing.current.add(symbol)
-        api<Snapshot>(`/api/market/${encodeURIComponent(symbol)}`)
-          .then((s) => {
-            pending.current.add(symbol)
-            setSpecs((m) => ({ ...m, [symbol]: s }))
-            if (symbol === 'ETHUSD') setPriceAt(Date.now())
-            setSpecErrors((m) => (symbol in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== symbol)) : m))
-          })
-          .catch((e) => setSpecErrors((m) => ({ ...m, [symbol]: (e as Error).message })))
-          .finally(() => refreshing.current.delete(symbol))
-      }
-    }, PRICE_POLL_MS)
+    if (!pricesLive) return
+    const poll = () => { fetchPrices(['ETHUSD', orderSymbol.current, ...heldSymbols.current]) }
+    poll()
+    const t = setInterval(poll, PRICE_POLL_MS)
     return () => clearInterval(t)
-  }, [rows])
+  }, [pricesLive, fetchPrices])
+
+  useEffect(() => {
+    if (!active) return
+    const loadHealth = () => {
+      healthAt.current = Date.now()
+      api<Health>('/api/health')
+        .then((h) => setHealth({ status: 'ready', health: h }))
+        .catch(() => setHealth({ status: 'error', health: null }))
+    }
+    // Flicking between browser tabs shouldn't ask again each time.
+    if (Date.now() - healthAt.current > HEALTH_MIN_MS) loadHealth()
+    const t = setInterval(loadHealth, HEALTH_POLL_MS)
+    return () => clearInterval(t)
+  }, [active])
 
   const loadChain = useCallback(() => {
     setChain({ status: 'loading', chain: null })
@@ -127,12 +147,6 @@ export default function App() {
       .finally(() => setReady(true))
     ensureSpec('ETHUSD')
     loadChain()
-    const loadHealth = () => api<Health>('/api/health')
-      .then((h) => setHealth({ status: 'ready', health: h }))
-      .catch(() => setHealth({ status: 'error', health: null }))
-    loadHealth()
-    const t = setInterval(loadHealth, 30_000)
-    return () => clearInterval(t)
   }, [ensureSpec, loadChain])
 
   // Save the position (debounced). Server validates symbols against live Delta products.
@@ -192,8 +206,12 @@ export default function App() {
     setError(null)
     try {
       const card: Card = { ...draft.card, max_order_coin: Number(edit.size), max_added_loss_inr: Number(edit.budget) }
-      const res = await api<Omit<Approved, 'approval_scenario' | 'approval_legs' | 'approval_market'>>('/api/card/approve', 'POST', { card, scenario })
-      setApproved({ ...res, approval_scenario: scenario, approval_legs: toLegs(rows), approval_market: specs })
+      // Prices aren't polled before signing, so get the ones the server is about to sign against.
+      const [res, fresh] = await Promise.all([
+        api<Omit<Approved, 'approval_scenario' | 'approval_legs' | 'approval_market'>>('/api/card/approve', 'POST', { card, scenario }),
+        fetchPrices(['ETHUSD', ...rows.map((r) => r.symbol)]),
+      ])
+      setApproved({ ...res, approval_scenario: scenario, approval_legs: toLegs(rows), approval_market: { ...specs, ...fresh } })
       setUsedCoin(0)
       setLast(null)
       setDraft(null)
@@ -382,10 +400,10 @@ export default function App() {
         <OpsView version={logVersion} ready={ready} usdInr={scenario.usd_inr} demo={demoLaunch} onValue={setValue} />
       </TabsContent>
       <TabsContent forceMount value="inside-delta" className="min-h-0 data-[state=inactive]:hidden">
-        <DeltaConcept key={epoch} order={orderContext} last={last} log={log} onEditMandate={editMandate} />
+        <DeltaConcept key={epoch} order={orderContext} last={last} log={log} onEditMandate={editMandate} onTyping={setTyping} />
       </TabsContent>
 
-      <StatusBar health={health} now={now} feed={{ mark: specs.ETHUSD?.mark_price ?? null, at: priceAt, failing: 'ETHUSD' in specErrors }} />
+      <StatusBar health={health} now={now} feed={{ mark: specs.ETHUSD?.mark_price ?? null, at: priceAt, failing: 'ETHUSD' in specErrors, live: pricesLive }} />
 
       {demo.caption && <DemoCaption text={demo.caption} />}
 

@@ -7,9 +7,10 @@ export interface PriceFeed {
   mark: number | null // last ETHUSD mark received
   at: number | null // when it arrived
   failing: boolean // the latest poll failed
+  live: boolean // being refreshed now, rather than paused
 }
 
-const STALE_MS = 20_000 // four missed polls
+const STALE_MS = 35_000 // two missed polls
 const hhmm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })
 
 function Feed({ tone, label, value }: { tone: 'ok' | 'warn' | 'bad' | 'idle'; label: string; value: string }) {
@@ -24,11 +25,11 @@ function Feed({ tone, label, value }: { tone: 'ok' | 'warn' | 'bad' | 'idle'; la
 }
 
 export function StatusBar({ health: { status, health }, feed, now }: { health: HealthState; feed: PriceFeed; now: number }) {
-  const stale = feed.at !== null && (feed.failing || now - feed.at > STALE_MS)
+  const stale = feed.at !== null && (feed.failing || (feed.live && now - feed.at > STALE_MS))
   const prices = feed.mark === null
     ? feed.failing ? { tone: 'bad' as const, value: 'Unavailable, retrying' } : { tone: 'idle' as const, value: 'Loading…' }
     : stale ? { tone: 'warn' as const, value: `last price ${hhmm(feed.at!)} (cached)` }
-    : { tone: 'ok' as const, value: `ETHUSD mark ${feed.mark.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` }
+    : { tone: feed.live ? 'ok' as const : 'idle' as const, value: `ETHUSD mark ${feed.mark.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${feed.live ? '' : ` at ${hhmm(feed.at!)}`}` }
   const g = health?.gemini
   const ai = !g ? (status === 'loading' ? { tone: 'idle' as const, value: 'Checking…' } : { tone: 'warn' as const, value: 'Server unreachable, retrying' })
     : !g.configured ? { tone: 'warn' as const, value: 'Off: using templates' }
