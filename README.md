@@ -1,6 +1,7 @@
 # Mandate
 
-**One bad instruction or bug, and a trading bot can empty an account before its owner looks up.**
+**Delta's [official MCP server](https://mcpservers.org/servers/delta-exchange/delta-exchange-mcp) warns a Trading key "can place real orders with no size cap… no confirmation step". Mandate adds the cap — per task, in rupees, with an expiry.**
+
 *Your trading rules, enforced on every order your agent sends.*
 
 Mandate is a pre-trade check for AI agents and bots on Delta Exchange. You sign a small set of limits; every order is then checked on Delta's live prices and gets **PASS, RESIZE or BLOCK**, with the reason. Live demo: the link is in the submission.

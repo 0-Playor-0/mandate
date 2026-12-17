@@ -37,10 +37,15 @@ export function DescribeStep(p: DescribeProps) {
   const bad = p.status.kind === 'invalid' || p.status.kind === 'error'
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       <StepHeading title="What should your agent do?" tagline="Your trading rules, enforced on every order your agent sends.">
         Set what you hold, then give the agent one task in plain words. Mandate turns it into limits every order must pass.
       </StepHeading>
+
+      <p className="rounded-lg border border-resize/40 bg-resize/10 px-3 py-2">
+        Delta's <a href="https://mcpservers.org/servers/delta-exchange/delta-exchange-mcp" target="_blank" rel="noreferrer" className="rounded-sm font-medium text-resize underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">official MCP server</a> warns
+        a Trading key “can place real orders with no size cap… no confirmation step”. <b className="font-semibold">Mandate adds the cap — per task, in rupees, with an expiry.</b>
+      </p>
 
       <div className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-3">
