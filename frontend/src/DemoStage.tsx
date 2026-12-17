@@ -13,6 +13,7 @@ const MOVE_MS = 600
 const DWELL_MS = 1000 // the ring sits on the control this long before the click
 const PRESS_MS = 350
 const HOLD_MS = 1200
+const GAP_PX = 44 // how far above the bottom panel's tabs the card's top edge sits
 const SKIPPED: Narration = { title: 'Skipped', happened: 'You skipped this step, so there is no result to show.', matters: 'Press Next to carry on.' }
 
 class Stopped extends Error {}
@@ -150,7 +151,7 @@ export function useTour(steps: TourStep[], onFinish: () => void) {
 
 export type Tour = ReturnType<typeof useTour>
 
-/** The cursor, the ring, and the card. The card is one fixed size in one fixed place: top right over the order ticket on wide screens. */
+/** The cursor, the ring, and the card. The card is one fixed size in one fixed place: centred over the bottom panel on wide screens. */
 export function DemoStage({ tour, extra }: { tour: Tour; extra?: ReactNode }) {
   return tour.view && <Stage tour={tour} view={tour.view} extra={extra} />
 }
@@ -171,9 +172,14 @@ function Stage({ tour, view: { at, phase, caption, error, target, pressing }, ex
         if (phase === 'acting') cursor.current.style.transform = `translate(${r.left + r.width * 0.6}px, ${r.top + r.height * 0.6}px)`
         Object.assign(ring.current.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` })
       }
-      // One fixed place on wide screens: the top of the order ticket, just under the price strip.
-      const main = document.querySelector('main')?.getBoundingClientRect()
-      if (dockRef.current) dockRef.current.style.top = window.innerWidth >= 1024 && main ? `${Math.max(8, main.top + 8)}px` : ''
+      // One fixed place on wide screens: centred over the bottom panel, its top just above the panel's tabs.
+      // Hidden, it fits in the gap above the tabs; shown, it hangs down over the panel.
+      const panel = find('bottom-panel')?.getBoundingClientRect()
+      const wide = window.innerWidth >= 1024 && panel
+      if (dockRef.current) Object.assign(dockRef.current.style, {
+        top: wide ? `${Math.max(8, panel.top - GAP_PX)}px` : '',
+        left: wide ? `${panel.left + panel.width / 2}px` : '',
+      })
       frame = requestAnimationFrame(follow)
     }
     follow()
@@ -187,7 +193,7 @@ function Stage({ tour, view: { at, phase, caption, error, target, pressing }, ex
     <Button ref={nextButton} size="xs" className="px-3" onClick={tour.next}>{at + 1 === tour.total ? 'Finish' : 'Next'} <ArrowRight aria-hidden="true" /></Button>
   )
   // Same box every step: fixed width and height, top right on wide screens, bottom edge on narrow ones.
-  const dock = 'pointer-events-auto absolute max-lg:inset-x-3 max-lg:bottom-10 lg:right-4'
+  const dock = 'pointer-events-auto absolute max-lg:inset-x-3 max-lg:bottom-10 lg:-translate-x-1/2'
   return (
     <div className="pointer-events-none fixed inset-0 z-40">
       <div ref={ring} aria-hidden="true" className={cn('absolute rounded-lg border-2 border-[#ef8f49] transition-opacity duration-300', !target && 'opacity-0', phase === 'acting' && 'bg-[#ef8f49]/10 delay-300')}>
