@@ -206,21 +206,21 @@ function Stage({ tour, view: { at, phase, caption, error, target, pressing }, ex
           {phase === 'card' && next}
         </section>
       ) : (
-        <section ref={dockRef} aria-label="Guided tour" aria-live="polite" className={cn(dock, 'flex h-[17rem] flex-col gap-1.5 rounded-lg border border-[#ef8f49] bg-background p-4 shadow-[0_4px_20px_#000] lg:w-[21rem]')}>
+        <section ref={dockRef} aria-label="Guided tour" aria-live="polite" className={cn(dock, 'flex h-[14rem] flex-col gap-1 rounded-lg border border-[#ef8f49] bg-background px-3.5 py-3 shadow-[0_4px_20px_#000] lg:w-[21rem]')}>
           <div className="flex items-center gap-1">
             {step}
             <span className="ml-auto" />
             <Button variant="ghost" size="icon-xs" onClick={() => setHidden(true)} title="Hide the card" aria-label="Hide the card"><ChevronDown aria-hidden="true" /></Button>
             <Button variant="ghost" size="icon-xs" onClick={tour.exit} title="End the tour (Esc)" aria-label="End the tour"><X aria-hidden="true" /></Button>
           </div>
-          <h2 className="text-base leading-snug font-semibold"><Prose>{phase === 'card' && card ? card.title : phase === 'error' ? 'This step failed' : caption}</Prose></h2>
+          <h2 className="text-[15px] leading-snug font-semibold"><Prose>{phase === 'card' && card ? card.title : phase === 'error' ? 'This step failed' : caption}</Prose></h2>
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
             {phase === 'acting' && <p className="text-sm text-muted-foreground">Watch the cursor: it clicks the real controls.</p>}
             {phase === 'error' && <p role="alert" className="text-block">{error}</p>}
             {phase === 'card' && card && (
-              <dl className="flex flex-col gap-2 text-sm leading-snug">
-                <div><dt className="text-[11px] text-muted-foreground">What happened</dt><dd><Prose>{card.happened}</Prose></dd></div>
-                <div><dt className="text-[11px] text-muted-foreground">Why it matters</dt><dd><Prose>{card.matters}</Prose></dd></div>
+              <dl className="flex flex-col gap-1.5 text-[13px] leading-snug">
+                <div><dt className="text-[10.5px] text-muted-foreground">What happened</dt><dd><Prose>{card.happened}</Prose></dd></div>
+                <div><dt className="text-[10.5px] text-muted-foreground">Why it matters</dt><dd><Prose>{card.matters}</Prose></dd></div>
               </dl>
             )}
           </div>
