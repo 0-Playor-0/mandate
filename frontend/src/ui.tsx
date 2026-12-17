@@ -37,8 +37,8 @@ export function Prose({ children }: { children: string }) {
 
 export function Panel({ title, aside, className, children }: { title: ReactNode; aside?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <section className={cn('flex min-w-0 flex-col rounded-xl border bg-card', className)}>
-      <div className="flex min-h-12 items-center justify-between gap-3 border-b px-4 py-2">
+    <section className={cn('flex min-w-0 flex-col rounded-lg border bg-card', className)}>
+      <div className="flex min-h-10 items-center justify-between gap-3 border-b px-3 py-1.5">
         <h2 className="font-semibold">{title}</h2>
         {aside}
       </div>

@@ -58,7 +58,7 @@ export default function OpsView({ version, ready, onValue }: { version: number; 
   const empty = value && !value.orders_checked
 
   return (
-    <div className="mx-auto grid w-full max-w-[1400px] gap-4 p-4">
+    <div className="mx-auto grid w-full max-w-[1400px] gap-3 p-3">
       <div>
         <h1 className="text-xl font-semibold tracking-tight">What Mandate is worth to Delta</h1>
         <p className="mt-1 text-muted-foreground">Measured from the orders checked in this session, then scaled with assumptions you can edit.</p>
@@ -69,7 +69,7 @@ export default function OpsView({ version, ready, onValue }: { version: number; 
         {!value ? (error ? <Empty title="Numbers unavailable" /> : <Loading label="Loading session numbers…" rows={2} />)
           : empty ? <Empty title="No orders checked yet">Submit an agent order on the trading desk and the numbers appear here.</Empty>
           : (
-            <div className="grid gap-x-8 gap-y-6 p-5 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-x-8 gap-y-6 p-3.75 sm:grid-cols-2 xl:grid-cols-4">
               <Stat label="Orders checked"><Count to={value.orders_checked} /></Stat>
               <Stat label="Reached Delta safely" note="Passed or resized"><Count to={value.reached_delta_pct ?? 0} suffix="%" /></Stat>
               <Stat label="Volume kept by resizing" note="A plain reject would have sent $0"><Usd x={value.volume_kept_usd} /></Stat>
@@ -84,9 +84,9 @@ export default function OpsView({ version, ready, onValue }: { version: number; 
           )}
       </Panel>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Panel title="Assumptions">
-          <div className="flex flex-col gap-4 p-5">
+          <div className="flex flex-col gap-4 p-3.75">
             <NumInput label="Agent traders" value={proj.agent_traders} onChange={(n) => setProj({ ...proj, agent_traders: n })} note="Assumption" />
             <NumInput label="Orders per trader per day" value={proj.orders_per_trader_day} onChange={(n) => setProj({ ...proj, orders_per_trader_day: n })} note="Assumption" />
             <NumInput label="Delta fee %" value={proj.fee_pct} onChange={(n) => setProj({ ...proj, fee_pct: n })} note="Assumed, not Delta's published rate" />
@@ -94,7 +94,7 @@ export default function OpsView({ version, ready, onValue }: { version: number; 
         </Panel>
         <Panel title="Projected per day">
           {pr ? (
-            <div className="grid gap-x-8 gap-y-6 p-5 sm:grid-cols-2">
+            <div className="grid gap-x-8 gap-y-6 p-3.75 sm:grid-cols-2">
               <Stat label="Volume kept"><Usd x={pr.daily_volume_kept_usd} /></Stat>
               <Stat label="Fee revenue kept" className="text-brand-2"><Usd x={pr.daily_fee_revenue_kept_usd} /></Stat>
               <Stat label="Measured resize rate"><Count to={pr.measured_resize_rate_pct} suffix="%" /></Stat>

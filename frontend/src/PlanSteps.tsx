@@ -111,7 +111,7 @@ export function QuestionStep({ draft, busy, error, onAnswer }: { draft: Draft; b
       <StepHeading title="One question before the limits are set">
         Your task left the size open. Pick one; you can still edit it before signing.
       </StepHeading>
-      <div className="rounded-xl border bg-background p-5">
+      <div className="rounded-lg border bg-background p-3.75">
         <div className="mb-4 flex items-start justify-between gap-3">
           <p className="text-base font-medium"><Prose>{q.question}</Prose></p>
           {draft.source && <SourceTag source={draft.source} />}
@@ -221,7 +221,7 @@ export function ReviewStep({ draft, approved, edit, setEdit, busy, error, onSign
           : 'The hash fingerprints this exact card. Changing any rule means signing a new one.'}
       </StepHeading>
 
-      <SpotlightCard className="rounded-xl p-5 sm:p-6" spotlightColor="#8B7CFF" style={CARD_STYLE}>
+      <SpotlightCard className="rounded-lg p-3.75 sm:p-4.5" spotlightColor="#8B7CFF" style={CARD_STYLE}>
         <div className="flex flex-col gap-5">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-base font-semibold">{signing ? (draft.source ? 'Draft mandate' : 'Edited mandate') : 'Your mandate'}</h2>

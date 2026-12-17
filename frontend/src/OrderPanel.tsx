@@ -75,12 +75,13 @@ export default function OrderPanel(p: Props) {
   }))
 
   const cv = cvOf(form.symbol)
+  const limit = form.order_type === 'limit_order'
   const sizeN = Number(form.size)
   const und = p.specs[form.symbol]?.underlying ?? 'coin'
 
   return (
-    <div className="grid gap-6 min-[100rem]:grid-cols-2">
-      <div className="flex min-w-0 flex-col gap-4">
+    <div className="grid gap-3.5 min-[100rem]:grid-cols-2 min-[100rem]:gap-5">
+      <div className="flex min-w-0 flex-col gap-3">
         <StepHeading title="Trade under your mandate">Play the agent: send any order and see what gets through.</StepHeading>
 
         <div className="flex flex-wrap gap-2" role="group" aria-label="Fill the form with an example order">
@@ -104,7 +105,7 @@ export default function OrderPanel(p: Props) {
             </select>
           </Field>
           <Field label="Size (contracts)">
-            <input className="control num" inputMode="numeric" value={form.size} placeholder="35" aria-invalid={preview.status === 'invalid'} onChange={(e) => set({ size: e.target.value })} />
+            <input className="control num" inputMode="numeric" value={form.size} placeholder="35" aria-invalid={form.size.trim() !== '' && !(Number.isInteger(sizeN) && sizeN > 0)} onChange={(e) => set({ size: e.target.value })} />
           </Field>
           <Field label="Type">
             <select className="control" value={form.order_type} onChange={(e) => set({ order_type: e.target.value as OrderForm['order_type'] })}>
@@ -112,19 +113,23 @@ export default function OrderPanel(p: Props) {
               <option value="limit_order">limit</option>
             </select>
           </Field>
-          <Field label="Limit price ($)">
-            <input className="control num" inputMode="decimal" value={form.limit_price} disabled={form.order_type !== 'limit_order'}
-                   placeholder={form.order_type === 'limit_order' ? p.specs[form.symbol]?.mark_price?.toFixed(2) : 'n/a'}
-                   onChange={(e) => set({ limit_price: e.target.value })} />
-          </Field>
+          {limit && (
+            <Field label="Limit price ($)">
+              <input className="control num" inputMode="decimal" value={form.limit_price} placeholder={p.specs[form.symbol]?.mark_price?.toFixed(2)}
+                     onChange={(e) => set({ limit_price: e.target.value })} />
+            </Field>
+          )}
           <label className="flex h-9 items-center gap-2 self-end">
             <input type="checkbox" className="size-4 accent-brand" checked={form.reduce_only} onChange={(e) => set({ reduce_only: e.target.checked })} />
             Reduce-only
           </label>
-          <span className="self-end pb-2 text-right text-xs text-muted-foreground">
+          <span className={cn('self-end pb-2 text-right text-xs text-muted-foreground', !limit && 'sm:col-span-2')}>
             {cv ? <Prose>{sizeN > 0 ? `= ${coin(sizeN * cv)} ${und}` : `1 contract = ${cv} ${und}`}</Prose> : ''}
           </span>
-          <Button type="submit" size="lg" className="col-span-full" disabled={!canSubmit}>{busy ? 'Checking with the engine…' : 'Submit order'}</Button>
+          <Button type="submit" size="lg" disabled={!canSubmit}
+                  className={cn('col-span-full border font-semibold text-foreground', form.side === 'sell' ? 'border-block bg-block/20 hover:bg-block/30' : 'border-pass bg-pass/20 hover:bg-pass/30')}>
+            <span className="truncate">{busy ? 'Checking with the engine…' : `${form.side === 'sell' ? 'Sell' : 'Buy'} ${form.symbol} · ${limit ? 'limit' : 'market'}`}</span>
+          </Button>
         </form>
 
         <OrderCheck order={order} />
@@ -132,7 +137,7 @@ export default function OrderPanel(p: Props) {
         <BudgetMeters approved={p.approved} usedCoin={p.usedCoin} last={p.last?.result ?? null} pending={order.pending} />
       </div>
 
-      <div className="min-w-0 border-t pt-5 min-[100rem]:border-t-0 min-[100rem]:border-l min-[100rem]:pt-0 min-[100rem]:pl-6">
+      <div className="min-w-0 border-t pt-3 min-[100rem]:border-t-0 min-[100rem]:border-l min-[100rem]:pt-0 min-[100rem]:pl-5">
         {p.last ? (
           <Result key={p.last.log_entry.seq} r={p.last} stale={!decided} onFill={p.onFill} />
         ) : (
@@ -173,7 +178,7 @@ function FillButton({ seq, onFill }: { seq: number; onFill: (seq: number) => Pro
 
 function Result({ r: { result: r, log_entry }, stale, onFill }: { r: CheckResponse; stale: boolean; onFill: (seq: number) => Promise<void> }) {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex flex-wrap items-center gap-2 font-semibold">
           <span>{stale ? 'Last decision' : 'Decision'} <span className="num">#{log_entry.seq}</span></span>

@@ -330,14 +330,14 @@ export default function App() {
 
       {/* All tabs stay mounted so switching never loses a half-typed order or edited assumptions. */}
       <TabsContent forceMount value="trade" className="min-h-0 data-[state=inactive]:hidden">
-        <main className="grid h-full gap-4 p-4 lg:grid-cols-[13.5rem_minmax(0,1fr)_19rem] xl:grid-cols-[15rem_minmax(0,1fr)_20rem] min-[100rem]:grid-cols-[17rem_minmax(0,1fr)_25rem]">
-          <aside className="scroll-thin flex flex-col gap-5 rounded-xl border bg-card p-3 lg:min-h-0 lg:overflow-y-auto">
+        <main className="grid h-full gap-3 p-3 lg:grid-cols-[13.5rem_minmax(0,1fr)_19rem] xl:grid-cols-[15rem_minmax(0,1fr)_20rem] min-[100rem]:grid-cols-[17rem_minmax(0,1fr)_25rem]">
+          <aside className="scroll-thin flex flex-col gap-5 rounded-lg border bg-card p-2.25 lg:min-h-0 lg:overflow-y-auto">
             <Stepper steps={steps} current={step} onSelect={(s) => { setError(null); setStep(s) }} />
             <div className="border-t px-2 pt-4"><ScenarioControls scenario={scenario} setScenario={setScenario} /></div>
             <div className="mt-auto border-t px-2 pt-4 pb-1"><FeedStatus health={health} /></div>
           </aside>
 
-          <div ref={center} className="scroll-thin rounded-xl border bg-card p-5 lg:min-h-0 lg:overflow-y-auto">
+          <div ref={center} className="scroll-thin rounded-lg border bg-card p-3.75 lg:min-h-0 lg:overflow-y-auto">
             <div className={step === 4 ? '' : 'mx-auto max-w-3xl'}>
               {step === 1 && (
                 <DescribeStep rows={rows} setRows={setRows} status={position} specs={specs} chain={chain} text={text} setText={setText}

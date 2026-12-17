@@ -114,7 +114,7 @@ export default function Ledger({ log, explanations, version, onRetry, onDemo, de
       <span className={`text-xs font-medium ${log.chain_ok ? 'text-pass' : 'text-block'}`}>{log.chain_ok ? 'Hash chain verified' : 'Hash chain broken'}</span>
     )}>
       {/* Above the list, so the explanation toast (bottom right) never covers it. */}
-      <div className="border-b p-3"><Brief version={version} /></div>
+      <div className="border-b p-2.25"><Brief version={version} /></div>
       {log.status === 'error' && <div className="p-3 pb-0"><ErrorNote onRetry={onRetry}>Ledger not loaded: {log.error}</ErrorNote></div>}
       <div className={`relative min-h-0 flex-1 ${count ? 'max-lg:h-[26rem] max-lg:flex-none' : ''}`}>
         {log.status === 'loading' ? <Loading label="Starting a clean session…" />
