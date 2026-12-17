@@ -51,6 +51,17 @@ export function answerCard(d: Draft, chosen: string | null): Narration {
   }
 }
 
+/** The first tour step: the task, the one question (if any) and the cap it produced. `chosen` is null when nothing was asked. */
+export function taskCard(d: Draft, chosen: string | null): Narration {
+  const c = d.card!
+  const who = d.source === 'ai' ? 'Gemini' : "Gemini didn't answer, so plain code"
+  return {
+    title: 'Plain words become limits', source: d.source, look: 'draft-result',
+    happened: `${who} turned the task into at most ${coin(c.max_order_coin)} ${c.allowed_underlyings[0]}, until ${istTime(c.expires_at)}${chosen ? `. It asked the size; you chose ${chosen}` : ''}.`,
+    matters: 'It asks instead of guessing. Every limit stays editable until you sign.',
+  }
+}
+
 export function signedCard({ card, hash }: Approved): Narration {
   return {
     title: 'Signed and sealed', look: 'hash',

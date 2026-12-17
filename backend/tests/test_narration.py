@@ -33,7 +33,7 @@ def test_no_number_is_typed_into_the_narration(name):
 
 def test_no_number_is_typed_into_the_tour_captions():
     captions = re.findall(r"caption: '([^']*)'", (SRC / "App.tsx").read_text())
-    assert len(captions) == 8 and typed_digits(captions) == []
+    assert len(captions) == 6 and typed_digits(captions) == []
 
 
 def test_the_scan_catches_a_typed_result():

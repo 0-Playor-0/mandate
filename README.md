@@ -23,7 +23,7 @@ Rules are **set** before the session, **signed** (sha256), **enforced** by plain
 
 ## What you see
 
-One page, laid out like Delta's trade screen, under **AlgoHub → Mandates**. The welcome overlay starts the **▶ Guided tour**: eight steps where a cursor clicks the real controls and a card explains the result. The script only clicks; every number is that step's live response. A **Try this** checklist guides exploring alone.
+One page, laid out like Delta's trade screen, under **AlgoHub → Mandates**. The welcome overlay starts the **▶ Guided tour**: six steps where a cursor clicks the real controls and a card explains the result. The script only clicks; every number is that step's live response. A **Try this** checklist guides exploring alone.
 
 - **Mandate panel:** enter a position (simulated) and a task, e.g. "Hedge my ETH a bit till morning". If the size is vague, the AI asks one question: 25%, 50% or 75%. Check rules R1–R5 as editable chips (ETH only, hedge only, at most 0.35 ETH, ₹5,000 added loss, expires 08:00 IST), then **hold to sign**. The signed card shows budget meters, its hash, and each order's path from Agent to Mandate to Delta.
 - **Order ticket:** Delta's Long/Short ticket with a live check under the submit button. "Short 1 ETH" offers **Place 35 instead of 100** contracts; "Sell 5 ETH calls" is blocked: uncovered calls, unlimited loss.

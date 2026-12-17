@@ -1,7 +1,7 @@
 // Guided tour: a visible cursor moves to each real control, an orange ring marks it, and the real control is clicked.
 // The tour then waits on a card until the visitor presses Next. Knows nothing about the page: mark elements with
 // data-demo="some-id" and pass steps that click and then describe what came back. Only Exit or Esc ends it.
-import { ArrowLeft, ArrowRight, Play } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Play, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { istClock } from '@/lib/format'
@@ -150,41 +150,43 @@ export function useTour(steps: TourStep[], onFinish: () => void) {
 
 export type Tour = ReturnType<typeof useTour>
 
-/** The cursor, the ring, and the card. The card floats just above the element marked data-demo={above}; only it takes clicks. */
-export function DemoStage({ tour, above, extra }: { tour: Tour; above: string; extra?: ReactNode }) {
-  return tour.view && <Stage tour={tour} view={tour.view} above={above} extra={extra} />
+/** The cursor, the ring, and the card. The card docks in a bottom corner, on the side away from what the tour points at. */
+export function DemoStage({ tour, extra }: { tour: Tour; extra?: ReactNode }) {
+  return tour.view && <Stage tour={tour} view={tour.view} extra={extra} />
 }
 
-function Stage({ tour, view: { at, phase, caption, error, target, pressing }, above, extra }: { tour: Tour; view: View; above: string; extra?: ReactNode }) {
+function Stage({ tour, view: { at, phase, caption, error, target, pressing }, extra }: { tour: Tour; view: View; extra?: ReactNode }) {
   const cursor = useRef<HTMLDivElement>(null)
   const ring = useRef<HTMLDivElement>(null)
-  const bar = useRef<HTMLDivElement>(null)
   const nextButton = useRef<HTMLButtonElement>(null)
+  const [side, setSide] = useState<'left' | 'right'>('right')
+  const [hidden, setHidden] = useState(false)
   // Follow the elements themselves: the page can reflow under the cursor.
   useEffect(() => {
     let frame = 0
     const follow = () => {
-      const a = find(above)?.getBoundingClientRect()
-      if (a && bar.current) {
-        const top = a.top - bar.current.offsetHeight - 8
-        const seen = top > 0 && a.top <= window.innerHeight
-        Object.assign(bar.current.style, { left: `${a.left}px`, width: `${a.width}px`, top: `${seen ? top : 8}px` })
-      }
       const r = target && find(target)?.getBoundingClientRect()
       if (ring.current) ring.current.style.visibility = r && r.width ? 'visible' : 'hidden'
-      if (r && r.width && cursor.current && ring.current) {
-        if (phase === 'acting') cursor.current.style.transform = `translate(${r.left + r.width * 0.6}px, ${r.top + r.height * 0.6}px)`
-        Object.assign(ring.current.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` })
+      if (r && r.width) {
+        setSide(r.left + r.width / 2 > window.innerWidth / 2 ? 'left' : 'right')
+        if (cursor.current && ring.current) {
+          if (phase === 'acting') cursor.current.style.transform = `translate(${r.left + r.width * 0.6}px, ${r.top + r.height * 0.6}px)`
+          Object.assign(ring.current.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` })
+        }
       }
       frame = requestAnimationFrame(follow)
     }
     follow()
     return () => cancelAnimationFrame(frame)
-  }, [target, above, phase])
-  useEffect(() => { if (phase === 'card') nextButton.current?.focus({ preventScroll: true }) }, [phase, at])
+  }, [target, phase])
+  useEffect(() => { if (phase === 'card' && !hidden) nextButton.current?.focus({ preventScroll: true }) }, [phase, at, hidden])
 
   const card = tour.card
-  const exit = <Button variant="ghost" size="xs" onClick={tour.exit} title="End the tour (Esc)">Exit</Button>
+  const step = <span className="text-xs font-semibold whitespace-nowrap text-[#ef8f49]">Step {at + 1}/{tour.total}</span>
+  const next = (
+    <Button ref={nextButton} size="xs" className="px-3" onClick={tour.next}>{at + 1 === tour.total ? 'Finish' : 'Next'} <ArrowRight aria-hidden="true" /></Button>
+  )
+  const dock = cn('pointer-events-auto absolute bottom-10 max-sm:inset-x-3', side === 'left' ? 'sm:left-4' : 'sm:right-4')
   return (
     <div className="pointer-events-none fixed inset-0 z-40">
       <div ref={ring} aria-hidden="true" className={cn('absolute rounded-lg border-2 border-[#ef8f49] transition-opacity duration-300', !target && 'opacity-0', phase === 'acting' && 'bg-[#ef8f49]/10 delay-300')}>
@@ -196,35 +198,44 @@ function Stage({ tour, view: { at, phase, caption, error, target, pressing }, ab
           <path d="M3 2l7.5 19 2.6-7.4L20.5 11z" fill="#fff" stroke="#18191e" strokeWidth="1.5" strokeLinejoin="round" />
         </svg>
       </div>
-      <div ref={bar} className="absolute flex justify-center px-4">
-        <section aria-label="Guided tour" aria-live="polite" className={cn('pointer-events-auto rounded-md border border-[#ef8f49] bg-background px-3.5 py-2 shadow-[0_4px_20px_#000]', phase !== 'acting' && 'w-full')}>
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <span className="font-semibold whitespace-nowrap text-[#ef8f49]">Step {at + 1}/{tour.total}</span>
-            <h2 className="text-[15px] font-semibold"><Prose>{phase === 'card' && card ? card.title : phase === 'error' ? 'This step failed' : caption}</Prose></h2>
-            {phase === 'card' && card?.source && <SourceTag source={card.source} />}
-            {phase === 'card' && card?.time && <span className="text-xs text-muted-foreground"><Prose>{`${istClock(card.time)} IST`}</Prose></span>}
-            <div className="ml-auto flex items-center gap-1.5">
+      {hidden ? (
+        <section aria-label="Guided tour" className={cn(dock, 'flex items-center gap-2 rounded-md border border-[#ef8f49] bg-background px-2.5 py-1.5 shadow-[0_4px_20px_#000]')}>
+          {step}
+          <Button variant="ghost" size="xs" onClick={() => setHidden(false)} title="Show the tour card"><ChevronUp aria-hidden="true" /> Show</Button>
+          {phase === 'card' && next}
+        </section>
+      ) : (
+        <section aria-label="Guided tour" aria-live="polite" className={cn(dock, 'flex flex-col gap-2 rounded-lg border border-[#ef8f49] bg-background p-4 shadow-[0_4px_20px_#000] sm:w-[22rem]')}>
+          <div className="flex items-center gap-1">
+            {step}
+            <span className="ml-auto" />
+            <Button variant="ghost" size="icon-xs" onClick={() => setHidden(true)} title="Hide the card" aria-label="Hide the card"><ChevronDown aria-hidden="true" /></Button>
+            <Button variant="ghost" size="icon-xs" onClick={tour.exit} title="End the tour (Esc)" aria-label="End the tour"><X aria-hidden="true" /></Button>
+          </div>
+          <h2 className="text-base leading-snug font-semibold"><Prose>{phase === 'card' && card ? card.title : phase === 'error' ? 'This step failed' : caption}</Prose></h2>
+          {phase === 'error' && <p role="alert" className="text-block">{error}</p>}
+          {phase === 'card' && card && <>
+            <p className="leading-snug"><Prose>{card.happened}</Prose></p>
+            <p className="text-sm leading-snug text-muted-foreground"><Prose>{card.matters}</Prose></p>
+          </>}
+          {phase !== 'acting' && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {phase === 'card' && card?.source && <SourceTag source={card.source} />}
+              {phase === 'card' && card?.time && <span className="text-xs text-muted-foreground"><Prose>{`${istClock(card.time)} IST`}</Prose></span>}
+              <span className="ml-auto" />
               {phase === 'card' && <>
                 {extra}
                 <Button variant="ghost" size="xs" disabled={at === 0} onClick={tour.back}><ArrowLeft aria-hidden="true" /> Back</Button>
-                <Button ref={nextButton} size="xs" className="px-3" onClick={tour.next}>{at + 1 === tour.total ? 'Finish' : 'Next'} <ArrowRight aria-hidden="true" /></Button>
+                {next}
               </>}
               {phase === 'error' && <>
                 <Button size="xs" onClick={tour.retry}>Retry</Button>
                 <Button variant="secondary" size="xs" onClick={tour.skip}>Skip step</Button>
               </>}
-              {exit}
             </div>
-          </div>
-          {phase === 'error' && <p role="alert" className="mt-1 text-block">{error}</p>}
-          {phase === 'card' && card && (
-            <dl className="mt-1 grid gap-x-6 gap-y-1 leading-snug sm:grid-cols-2">
-              <div><dt className="sr-only sm:not-sr-only sm:text-[11px] sm:text-muted-foreground">What happened</dt><dd><Prose>{card.happened}</Prose></dd></div>
-              <div><dt className="sr-only sm:not-sr-only sm:text-[11px] sm:text-muted-foreground">Why it matters</dt><dd><Prose>{card.matters}</Prose></dd></div>
-            </dl>
           )}
         </section>
-      </div>
+      )}
     </div>
   )
 }

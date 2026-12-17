@@ -12,7 +12,7 @@ import { CapUsedUp } from './CapUsedUp'
 import { Checklist, type Task } from './Checklist'
 import { DemoStage, TourButton, useTour, type TourStep, type TourTools } from './DemoStage'
 import { CreateMandate, SignedMandate, type Busy, type PositionStatus, type Step } from './MandatePanel'
-import { agentCard, answerCard, draftCard, impactCard, orderCard, positionCard, recap, signedCard, type Impact } from './narration'
+import { agentCard, impactCard, orderCard, recap, signedCard, taskCard, type Impact } from './narration'
 import { OrderTicket } from './OrderTicket'
 import { toLegs } from './preview'
 import type { Approved, Card, Chain, CheckResponse, Draft, Health, LogEntry, PositionRow, Scenario, Snapshot } from './types'
@@ -296,7 +296,7 @@ function Desk({ onReset }: { onReset: () => void }) {
   }
 
   const steps: TourStep[] = [
-    { caption: 'Your starting position', run: async ({ until, pause }) => {
+    { caption: 'One plain-words task → Draft mandate', run: async ({ click, until, pause, say }) => {
       setError(null)
       setDraft(null)
       setStep(1)
@@ -307,25 +307,15 @@ function Desk({ onReset }: { onReset: () => void }) {
       order.set(EMPTY_ORDER)
       await pause(500)
       await settle(until, () => now().position.kind === 'saved' && !!now().specs.ETHUSD, () => now().position.kind === 'error' ? now().position.text : !now().specs.ETHUSD && now().specErrors.ETHUSD)
-      return positionCard(now().rows, now().specs)
-    } },
-    { caption: 'One plain-words task → Draft mandate', run: async ({ click, until }) => {
-      setEditing(true)
-      setDraft(null)
-      setStep(1)
       await click('draft')
       await settle(until, () => !!now().draft, () => now().error)
-      return draftCard(now().draft!)
-    } },
-    { caption: 'The AI asks one question → choosing half', run: async ({ click, until }) => {
-      const d = now().draft
-      if (!d) throw new Error('No draft is open. Press Back, or draft a mandate above, then retry.')
-      const ask = d.clarifying_question
-      if (!ask) return answerCard(d, null)
+      const ask = now().draft!.clarifying_question
+      if (!ask) return taskCard(now().draft!, null)
+      say('The AI asks one question → choosing half')
       const half = Math.max(0, ask.options.findIndex((o) => o.label.startsWith('50%')))
       await click(`answer-${half}`)
       await settle(until, () => !!now().draft?.card, () => now().error)
-      return answerCard(now().draft!, ask.options[half].label)
+      return taskCard(now().draft!, ask.options[half].label)
     } },
     { caption: 'Five rules, R1 to R5 → hold to sign', run: async ({ hold, until }) => {
       const signedByHand = now().approved
@@ -356,7 +346,7 @@ function Desk({ onReset }: { onReset: () => void }) {
     } },
   ]
   const tour = useTour(steps, () => setEnded(true))
-  const AGENT_STEP = 6 // index in `steps`
+  const AGENT_STEP = 4 // index in `steps`
   const canTour = !tour.active && !busy && !order.busy && trader.stage === 'idle' && ready
   function startTour() {
     closeWelcome()
@@ -413,7 +403,7 @@ function Desk({ onReset }: { onReset: () => void }) {
         <OrderTicket order={order} specs={specs} rows={rows} chain={chain} onRetryChain={loadChain} last={last} notice={!tour.active && !editing && capNotice} />
       </main>
       <ConnectionBar health={health} shock={scenario.shock_pct} usdInr={scenario.usd_inr} />
-      <DemoStage tour={tour} above="bottom-panel" extra={tour.view?.at === AGENT_STEP && (
+      <DemoStage tour={tour} extra={tour.view?.at === AGENT_STEP && (
         <Button variant="secondary" size="xs" disabled={trader.stage !== 'idle'} onClick={() => { setBottom('inbox'); setTimeout(() => document.querySelector<HTMLTextAreaElement>('#agent-message')?.select(), 50) }}>Try another message</Button>
       )} />
       <Welcome open={welcome} onClose={closeWelcome} onTour={startTour} canTour={canTour || !ready} />
