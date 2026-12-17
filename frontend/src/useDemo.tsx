@@ -70,11 +70,24 @@ export function useDemo(onError: (message: string) => void) {
   return { caption, running, start }
 }
 
-export function DemoButton({ onClick, disabled, className }: { onClick: () => void; disabled?: boolean; className?: string }) {
+export interface DemoLaunch { start: () => void; disabled: boolean; withAi: boolean }
+
+/** The AI agent's order is the fourth step; without a Gemini key the demo has three. */
+export function DemoButton({ demo, size = 'lg', className }: { demo: DemoLaunch; size?: 'sm' | 'lg'; className?: string }) {
   return (
-    <Button type="button" variant="outline" size="lg" className={className} disabled={disabled} onClick={onClick}>
-      <Play aria-hidden="true" className="fill-current text-brand" /> Watch an agent try 3 orders
+    <Button type="button" variant="outline" size={size} className={className} disabled={demo.disabled} onClick={demo.start}>
+      <Play aria-hidden="true" className="fill-current text-brand" />
+      <span><Prose>{demo.withAi ? 'Run the 4-order demo (≈40 s)' : 'Run the 3-order demo (≈25 s)'}</Prose></span>
     </Button>
+  )
+}
+
+export function NoOrders({ demo }: { demo: DemoLaunch }) {
+  return (
+    <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
+      <p className="font-medium">No orders yet</p>
+      <DemoButton demo={demo} />
+    </div>
   )
 }
 

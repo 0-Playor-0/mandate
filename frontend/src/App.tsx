@@ -309,7 +309,10 @@ export default function App() {
     say('Every verdict is in the ledger. Your turn.')
     await pause(3500)
   }
-  const startDemo = () => demo.start(demoScript)
+  const demoLaunch = {
+    start: () => demo.start(demoScript), disabled: demo.running || !!busy || resetting,
+    withAi: health.health?.gemini.configured ?? true,
+  }
 
   const checks = log.entries.filter((e) => e.kind === 'check').length
   const orderContext = { specs, specErrors, ensureSpec: watchOrderSymbol, rows, approved, usedCoin, scenario, onChecked }
@@ -343,7 +346,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
     <Tabs value={tab} onValueChange={(t) => goTo(t as Tab)} className="flex min-h-dvh flex-col gap-0 lg:h-dvh lg:overflow-hidden">
-      <Header health={health} approved={approved} value={value} onOpenOps={() => goTo('ops')} onReset={reset} resetting={resetting} />
+      <Header health={health} approved={approved} value={value} demo={demoLaunch} onOpenOps={() => goTo('ops')} onReset={reset} resetting={resetting} />
 
       {/* All tabs stay mounted so switching never loses a half-typed order or edited assumptions. */}
       <TabsContent forceMount value="trade" className="min-h-0 data-[state=inactive]:hidden">
@@ -357,7 +360,7 @@ export default function App() {
             <div className={step === 4 ? '' : 'mx-auto max-w-3xl'}>
               {step === 1 && (
                 <DescribeStep rows={rows} setRows={setRows} status={position} specs={specs} chain={chain} text={text} setText={setText}
-                              busy={busy} error={error} onDraft={() => runDraft()} onDemo={startDemo} onRetryPosition={() => setPositionAttempt((n) => n + 1)} />
+                              busy={busy} error={error} onDraft={() => runDraft()} demo={demoLaunch} onRetryPosition={() => setPositionAttempt((n) => n + 1)} />
               )}
               {step === 2 && draft && <QuestionStep draft={draft} busy={busy} error={error} onAnswer={runDraft} />}
               {step === 3 && (
@@ -371,12 +374,12 @@ export default function App() {
             </div>
           </div>
 
-          <Ledger key={epoch} log={log} explanations={explanations} version={logVersion} onRetry={refreshLog} onDemo={startDemo} demoDisabled={demo.running || !!busy || resetting} />
+          <Ledger key={epoch} log={log} explanations={explanations} version={logVersion} onRetry={refreshLog} demo={demoLaunch} />
         </main>
       </TabsContent>
 
       <TabsContent forceMount value="ops" className="scroll-thin min-h-0 overflow-y-auto data-[state=inactive]:hidden">
-        <OpsView version={logVersion} ready={ready} usdInr={scenario.usd_inr} onValue={setValue} />
+        <OpsView version={logVersion} ready={ready} usdInr={scenario.usd_inr} demo={demoLaunch} onValue={setValue} />
       </TabsContent>
       <TabsContent forceMount value="inside-delta" className="min-h-0 data-[state=inactive]:hidden">
         <DeltaConcept key={epoch} order={orderContext} last={last} log={log} onEditMandate={editMandate} />

@@ -7,6 +7,7 @@ import { useNow } from '@/lib/hooks'
 import { Count } from './OpsView'
 import type { Approved, Health, Value } from './types'
 import { Logo } from './ui'
+import { DemoButton, type DemoLaunch } from './useDemo'
 
 export type HealthState = { status: 'loading' | 'ready' | 'error'; health: Health | null }
 
@@ -38,8 +39,8 @@ function MandateBadge({ approved }: { approved: Approved | null }) {
 }
 
 /** What the mandate has done this session; opens the ops tab, where the same numbers are explained. */
-function ValueChip({ value, onOpen }: { value: Value | null; onOpen: () => void }) {
-  if (!value?.orders_checked) return null
+function ValueChip({ value, demo, onOpen }: { value: Value | null; demo: DemoLaunch; onOpen: () => void }) {
+  if (!value?.orders_checked) return <DemoButton demo={demo} size="sm" className="text-xs" />
   return (
     <button type="button" onClick={onOpen} title="Open Delta ops view"
             className="flex h-7 items-center gap-1.5 rounded-md border border-pass/40 bg-pass/10 px-2.5 text-xs whitespace-nowrap text-muted-foreground outline-none hover:bg-pass/20 focus-visible:ring-2 focus-visible:ring-ring">
@@ -52,7 +53,7 @@ function ValueChip({ value, onOpen }: { value: Value | null; onOpen: () => void 
   )
 }
 
-export function Header({ health, approved, value, onOpenOps, onReset, resetting }: { health: HealthState; approved: Approved | null; value: Value | null; onOpenOps: () => void; onReset: () => void; resetting: boolean }) {
+export function Header({ health, approved, value, demo, onOpenOps, onReset, resetting }: { health: HealthState; approved: Approved | null; value: Value | null; demo: DemoLaunch; onOpenOps: () => void; onReset: () => void; resetting: boolean }) {
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b bg-card px-4 py-2.5 lg:h-15 lg:flex-nowrap">
       <Logo />
@@ -62,7 +63,7 @@ export function Header({ health, approved, value, onOpenOps, onReset, resetting 
         <TabsTrigger value="inside-delta" className="px-2.5">Inside Delta (concept)</TabsTrigger>
       </TabsList>
       <div className="flex flex-wrap items-center gap-2 lg:ml-auto">
-        <ValueChip value={value} onOpen={onOpenOps} />
+        <ValueChip value={value} demo={demo} onOpen={onOpenOps} />
         <KeyBadge health={health} />
         <MandateBadge approved={approved} />
         <Button variant="ghost" size="sm" onClick={onReset} disabled={resetting} title="Clear the position, mandate and ledger">

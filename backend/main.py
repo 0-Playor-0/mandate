@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mandate import ledger
 from mandate.ai import Advisor, brief_facts
@@ -328,7 +329,16 @@ def reset(request: Request, sid: SessionHeader) -> dict:
 
 
 class Frontend(StaticFiles):
-    """index.html is revalidated on every load so a rebuild shows at once; hashed assets stay cacheable."""
+    """The built app. index.html is revalidated on every load so a rebuild shows at once; hashed assets stay
+    cacheable. An unknown page path opens the app; unknown /api paths and missing assets are still 404s."""
+
+    async def get_response(self, path, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as e:
+            if e.status_code != 404 or path == "api" or path.startswith(("api/", "assets/")):
+                raise
+            return await super().get_response("index.html", scope)
 
     def file_response(self, full_path, *args, **kwargs):
         response = super().file_response(full_path, *args, **kwargs)

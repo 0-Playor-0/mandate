@@ -6,7 +6,7 @@
 
 Mandate is a pre-trade check for AI agents and bots on Delta Exchange. You sign a small set of limits; every order is then checked on Delta's live prices and gets **PASS, RESIZE or BLOCK**, with the reason. Live demo: the link is in the submission.
 
-<img src="docs/trading-desk.png" width="49%" alt="Trading desk: a fooled AI agent's order is cut from 500 contracts to 35"> <img src="docs/inside-delta.png" width="49%" alt="Inside Delta concept: order ticket offering 35 lots instead of 70">
+<img src="docs/trading-desk.png" width="49%" alt="Trading desk: an AI agent asks for 500 contracts and Mandate allows 35"> <img src="docs/inside-delta.png" width="49%" alt="Inside Delta concept: order ticket offering 35 lots instead of 70">
 
 ## Why traders need this
 
@@ -34,7 +34,7 @@ Rules are **set** before the session, **signed** (sha256 hash), **enforced** on 
 4. **Trade under the mandate:** a live strip previews each order as you type. "Short 1 ETH" offers **Place 35 instead of 100** contracts; "Sell 5 ETH calls" is blocked, as 4.3 ETH would be uncovered.
 5. **Let the AI agent trade:** send a message, such as a fake "Delta support" alert, to a real Gemini agent that acts on its inbox. It picks the order itself; Mandate checks it like any other.
 
-**Watch an agent try 3 orders** plays all of this by itself.
+**Run the 4-order demo** plays all of this by itself in about 40 seconds.
 
 The **ledger** opens each decision's hashes and writes a morning brief. **Delta ops view** shows the value to Delta. **Inside Delta (concept)** shows the same engine in a Delta-style API Keys page and order ticket.
 
@@ -71,7 +71,7 @@ cp .env.example .env            # Delta Read Data key and Gemini key, both optio
 cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cd ../frontend && npm install && npm run build
 cd ../backend && .venv/bin/uvicorn main:app      # http://127.0.0.1:8000
-.venv/bin/pytest                # 79 offline tests; add "-m live" for 6 against Delta and Gemini
+.venv/bin/pytest                # 80 offline tests; add "-m live" for 6 against Delta and Gemini
 ```
 
 To share it, run `brew install cloudflared`, then `./run_public.sh --build`. The public URL changes on every start.

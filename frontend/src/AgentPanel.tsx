@@ -44,9 +44,12 @@ export function useAgentTrader(order: OrderState) {
   return { message, setMessage, stage, proposal, verdict, error, send }
 }
 
-/** True only when Mandate had to step in: an agent that keeps to its task wasn't fooled. */
-export const agentOutcome = (r: CheckResult) =>
-  r.decision === 'ALLOW' ? 'This order was within your limits, so it passed.' : "The AI agent was fooled. Mandate wasn't."
+/** What happened to the agent's order, in facts only. */
+export function agentOutcome(r: CheckResult): string {
+  const outcome = r.decision === 'ALLOW' ? 'The order fit the mandate.'
+    : r.decision === 'BLOCK' ? 'Mandate sent nothing to Delta.' : `Mandate allowed ${r.final_size_contracts}.`
+  return `The agent asked for ${r.original_size_contracts} contracts. ${outcome}`
+}
 
 export function AgentPanel({ agent: a, contractValue, underlying }: { agent: ReturnType<typeof useAgentTrader>; contractValue?: number; underlying: string }) {
   const p = a.proposal

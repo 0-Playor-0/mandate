@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 import { coin, inr } from './api'
 import type { Approved, Card, Draft, PositionRow, Snapshot } from './types'
 import { HoldButton } from './HoldButton'
-import { DemoButton } from './useDemo'
+import { DemoButton, type DemoLaunch } from './useDemo'
 import { ErrorNote, Field, Prose, SourceTag, StepHeading, SymbolSelect, type ChainState } from './ui'
 
 export type PositionStatus = { kind: 'saving' | 'saved' | 'invalid' | 'error'; text: string }
@@ -27,7 +27,7 @@ interface DescribeProps {
   busy: Busy
   error: string | null
   onDraft: () => void
-  onDemo: () => void
+  demo: DemoLaunch
   onRetryPosition: () => void
 }
 
@@ -102,7 +102,7 @@ export function DescribeStep(p: DescribeProps) {
         <Button size="lg" disabled={!!p.busy || !p.text.trim() || p.status.kind !== 'saved'} onClick={p.onDraft}>
           {p.busy === 'draft' ? 'Drafting…' : 'Draft mandate'}
         </Button>
-        <DemoButton onClick={p.onDemo} disabled={!!p.busy} />
+        <DemoButton demo={p.demo} />
       </div>
     </div>
   )

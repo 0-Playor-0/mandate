@@ -4,6 +4,7 @@ import CountUp from '@/components/react-bits/CountUp'
 import { usd } from '@/lib/format'
 import { api } from './api'
 import type { Projection, Value } from './types'
+import { NoOrders, type DemoLaunch } from './useDemo'
 import { Empty, ErrorNote, Loading, Panel, Prose } from './ui'
 
 function NumInput({ label, value, onChange, note }: { label: string; value: number; onChange: (n: number) => void; note: string }) {
@@ -36,7 +37,7 @@ export const Count = ({ to, decimals, prefix, suffix, indian }: { to: number; de
 )
 const Usd = ({ x }: { x: number }) => <Count to={Math.round(x)} prefix="$" />
 
-export default function OpsView({ version, ready, usdInr, onValue }: { version: number; ready: boolean; usdInr: number; onValue: (v: Value) => void }) {
+export default function OpsView({ version, ready, usdInr, demo, onValue }: { version: number; ready: boolean; usdInr: number; demo: DemoLaunch; onValue: (v: Value) => void }) {
   const [proj, setProj] = useState<Projection>({ agent_traders: 1000, orders_per_trader_day: 20, fee_pct: 0.05 })
   const [value, setValue] = useState<Value | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -68,7 +69,7 @@ export default function OpsView({ version, ready, usdInr, onValue }: { version: 
 
       <Panel title="This session">
         {!value ? (error ? <Empty title="Numbers unavailable" /> : <Loading label="Loading session numbers…" rows={2} />)
-          : empty ? <Empty title="No orders checked yet">Submit an agent order on the trading desk and the numbers appear here.</Empty>
+          : empty ? <NoOrders demo={demo} />
           : (
             <div className="grid gap-x-8 gap-y-6 p-3.75 sm:grid-cols-2 xl:grid-cols-4">
               <Stat label="Orders checked"><Count to={value.orders_checked} /></Stat>

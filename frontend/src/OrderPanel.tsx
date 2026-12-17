@@ -156,7 +156,7 @@ export default function OrderPanel(p: Props) {
         )}
 
         {trader.verdict && mode === 'agent' && decided && (
-          <p role="status" className={cn('text-base font-semibold', trader.verdict.decision === 'ALLOW' ? 'text-pass' : 'text-brand-2')}>{agentOutcome(trader.verdict)}</p>
+          <p role="status" className={cn('text-base font-semibold', trader.verdict.decision === 'ALLOW' ? 'text-pass' : 'text-brand-2')}><Prose>{agentOutcome(trader.verdict)}</Prose></p>
         )}
         {(mode === 'manual' || trader.proposal) && <OrderCheck order={order} />}
 
