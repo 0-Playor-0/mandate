@@ -11,7 +11,7 @@ import { BudgetMeters } from './BudgetMeters'
 import { OrderCheck, ruleDetail } from './CheckStrip'
 import type { Approved, CheckResponse, CheckResult, OrderForm, RiskState } from './types'
 import { FlowPath } from './FlowPath'
-import { DecisionBadge, Empty, ErrorNote, Field, Prose, StepHeading, SymbolSelect, type ChainState } from './ui'
+import { DecisionBadge, Empty, ErrorNote, Field, Prose, SymbolSelect, type ChainState } from './ui'
 import { EMPTY_ORDER, useOrder, type OrderContext } from './useOrder'
 
 interface Props extends OrderContext {
@@ -91,7 +91,7 @@ export default function OrderPanel(p: Props) {
   return (
     <div className="grid gap-3.5 min-[100rem]:grid-cols-2 min-[100rem]:gap-5">
       <div className="flex min-w-0 flex-col gap-3">
-        <StepHeading title="Trade under your mandate">Play the agent: send any order and see what gets through.</StepHeading>
+        <h1 className="text-xl font-semibold tracking-tight">Trade under your mandate</h1>
 
         <div className="grid grid-cols-2 gap-1 rounded-lg border bg-background p-1" role="group" aria-label="Who sends the order">
           {([['manual', 'Send an order yourself', SquarePen], ['agent', 'Let the AI agent trade', Bot]] as const).map(([id, label, Icon]) => (
@@ -117,7 +117,7 @@ export default function OrderPanel(p: Props) {
 
             {p.chain.status === 'error' && <ErrorNote onRetry={p.onRetryChain}>Options did not load. Perpetuals still work.</ErrorNote>}
 
-            <form className="grid grid-cols-2 gap-3 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); submit() }}>
+            <form className="grid grid-cols-2 gap-x-3 gap-y-2.5 sm:grid-cols-5" onSubmit={(e) => { e.preventDefault(); submit() }}>
               <Field label="Symbol" className="col-span-2"><SymbolSelect value={form.symbol} onChange={(s) => set({ symbol: s })} chain={p.chain} /></Field>
               <Field label="Side">
                 <select className="control" value={form.side} onChange={(e) => set({ side: e.target.value as 'buy' | 'sell' })}>
@@ -125,26 +125,26 @@ export default function OrderPanel(p: Props) {
                   <option value="sell">sell</option>
                 </select>
               </Field>
-              <Field label="Size (contracts)">
-                <input className="control num" inputMode="numeric" value={form.size} placeholder="35" aria-invalid={form.size.trim() !== '' && !(Number.isInteger(sizeN) && sizeN > 0)} onChange={(e) => set({ size: e.target.value })} />
-              </Field>
               <Field label="Type">
                 <select className="control" value={form.order_type} onChange={(e) => set({ order_type: e.target.value as OrderForm['order_type'] })}>
                   <option value="market_order">market</option>
                   <option value="limit_order">limit</option>
                 </select>
               </Field>
+              <Field label="Size (contracts)">
+                <input className="control num" inputMode="numeric" value={form.size} placeholder="35" aria-invalid={form.size.trim() !== '' && !(Number.isInteger(sizeN) && sizeN > 0)} onChange={(e) => set({ size: e.target.value })} />
+              </Field>
               {limit && (
-                <Field label="Limit price ($)">
+                <Field label="Limit price ($)" className="col-span-2">
                   <input className="control num" inputMode="decimal" value={form.limit_price} placeholder={p.specs[form.symbol]?.mark_price?.toFixed(2)}
                          onChange={(e) => set({ limit_price: e.target.value })} />
                 </Field>
               )}
-              <label className="flex h-9 items-center gap-2 self-end">
+              <label className={cn('flex items-center gap-2 sm:col-span-2', limit && 'self-end pb-2')}>
                 <input type="checkbox" className="size-4 accent-brand" checked={form.reduce_only} onChange={(e) => set({ reduce_only: e.target.checked })} />
                 Reduce-only
               </label>
-              <span className={cn('self-end pb-2 text-right text-xs text-muted-foreground', !limit && 'sm:col-span-2')}>
+              <span className={cn('self-center text-right text-xs text-muted-foreground', limit ? 'self-end pb-2.5' : 'sm:col-span-3')}>
                 {cv ? <Prose>{sizeN > 0 ? `= ${coin(sizeN * cv)} ${und}` : `1 contract = ${cv} ${und}`}</Prose> : ''}
               </span>
               <Button type="submit" size="lg" disabled={!canSubmit}
