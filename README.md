@@ -74,7 +74,7 @@ cd ../backend && .venv/bin/uvicorn main:app      # http://127.0.0.1:8000
 .venv/bin/pytest                # 80 offline tests; add "-m live" for 6 against Delta and Gemini
 ```
 
-To share it, run `brew install cloudflared`, then `./run_public.sh --build`. The public URL changes on every start.
+To share it, run `./run_ngrok.sh --build` (needs `brew install ngrok` and your authtoken). The URL stays the same, and the app and tunnel restart by themselves. First-time visitors click through ngrok's notice.
 
 ## Limits
 

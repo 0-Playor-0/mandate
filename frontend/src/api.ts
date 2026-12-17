@@ -29,6 +29,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     method,
     headers: {
       'X-Mandate-Session': sessionId(),
+      'ngrok-skip-browser-warning': '1', // without it, free ngrok links can answer with a warning page instead of JSON
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
