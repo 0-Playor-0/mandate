@@ -28,7 +28,10 @@ export interface Approved {
   hash: string
   baseline_stress_inr: number
   used_coin: number
-  approval_shock_pct: number // client-side: the shock the baseline above was computed at
+  // client-side: what the baseline above was computed from, so the live preview can restate it
+  approval_scenario: Scenario
+  approval_legs: { symbol: string; qty: number }[]
+  approval_market: Record<string, Snapshot>
 }
 
 export interface PositionRow {
@@ -48,6 +51,7 @@ export interface Snapshot {
   spot_price: number | null
   funding_note: string | null
   funding_rate: number | null
+  greeks: { delta: number | null; gamma: number | null } | null
 }
 
 export interface OptionRow {

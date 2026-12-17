@@ -1,75 +1,86 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { Toaster } from '@/components/ui/sonner'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { api } from './api'
-import LogPanel from './LogPanel'
+import { Header, type HealthState } from './Header'
+import Ledger, { type LogState } from './Ledger'
+import OpsView from './OpsView'
 import OrderPanel from './OrderPanel'
-import TraderPanel from './TraderPanel'
-import type { Approved, Chain, CheckResponse, Health, LogEntry, PositionRow, Scenario, Snapshot } from './types'
+import { DescribeStep, QuestionStep, ReviewStep, type Busy, type PositionStatus } from './PlanSteps'
+import { toLegs } from './preview'
+import { FeedStatus, ScenarioControls, Stepper, type Step, type StepInfo } from './Rail'
+import type { Approved, Card, Chain, CheckResponse, Draft, Health, LogEntry, PositionRow, Scenario, Snapshot, Source } from './types'
+import type { ChainState } from './ui'
 
 const DEFAULT_ROWS: PositionRow[] = [{ symbol: 'ETHUSD', side: 'long', size_coin: '0.7', entry: '' }]
-
-function Header({ health, onReset }: { health: Health | null; onReset: () => void }) {
-  const g = health?.gemini
-  return (
-    <header>
-      <div className="brand">
-        <h1>Mandate</h1>
-        <span className="tagline">Agents can be fooled by text. Delta's risk engine can't.</span>
-      </div>
-      <div className="badges">
-        {!health ? (
-          <span className="badge">checking…</span>
-        ) : (
-          <>
-            <span className={`badge ${health.delta.reachable ? 'ok' : 'bad'}`} title={health.delta.base_url}>
-              {health.delta.reachable ? `Delta live · ${health.delta.detail}` : 'Delta unreachable'}
-            </span>
-            <span className={`badge ${health.key.connected ? 'ok' : 'warn'}`} title={health.key.reason ?? ''}>
-              {health.key.label}
-            </span>
-            <span className={`badge ${!g?.configured ? 'warn' : g.cooling_down ? 'warn' : 'ok'}`} title={g?.last_error ?? g?.model}>
-              {!g?.configured ? 'AI off: templates' : g.cooling_down ? 'AI busy: templates' : `AI · ${g.model}`}
-            </span>
-          </>
-        )}
-        <button className="ghost" onClick={onReset}>Reset</button>
-      </div>
-    </header>
-  )
-}
+const DEFAULT_TASK = 'Hedge my ETH a bit till morning'
+const EMPTY_LOG: LogState = { status: 'ready', entries: [], chain_ok: true }
 
 export default function App() {
-  const [health, setHealth] = useState<Health | null>(null)
+  const [health, setHealth] = useState<HealthState>({ status: 'loading', health: null })
   const [rows, setRows] = useState<PositionRow[]>(DEFAULT_ROWS)
-  const [positionStatus, setPositionStatus] = useState('')
+  const [position, setPosition] = useState<PositionStatus>({ kind: 'saving', text: 'Saving…' })
+  const [positionAttempt, setPositionAttempt] = useState(0)
   const [specs, setSpecs] = useState<Record<string, Snapshot>>({})
-  const [chain, setChain] = useState<Chain | null>(null)
-  const [approved, setApproved] = useState<Approved | null>(null)
+  const [specErrors, setSpecErrors] = useState<Record<string, string>>({})
+  const [chain, setChain] = useState<ChainState>({ status: 'loading', chain: null })
   const [scenario, setScenario] = useState<Scenario>({ shock_pct: 10, usd_inr: 85 })
+
+  const [step, setStep] = useState<Step>(1)
+  const [text, setText] = useState(DEFAULT_TASK)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [answered, setAnswered] = useState(false)
+  const [edit, setEdit] = useState<{ size: string; budget: string } | null>(null)
+  const [busy, setBusy] = useState<Busy>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const [approved, setApproved] = useState<Approved | null>(null)
   const [usedCoin, setUsedCoin] = useState(0)
-  const [log, setLog] = useState<{ entries: LogEntry[]; chain_ok: boolean }>({ entries: [], chain_ok: true })
+  const [last, setLast] = useState<CheckResponse | null>(null)
+  const [explanations, setExplanations] = useState<Record<number, { text: string; source: Source }>>({})
+  const [log, setLog] = useState<LogState>({ ...EMPTY_LOG, status: 'loading' })
   const [logVersion, setLogVersion] = useState(0)
   const [ready, setReady] = useState(false)
+  const [resetting, setResetting] = useState(false)
   const [epoch, setEpoch] = useState(0) // bumps on reset to clear panel-local state
   const pending = useRef(new Set<string>())
+  const center = useRef<HTMLDivElement>(null)
 
   const ensureSpec = useCallback((symbol: string) => {
     if (pending.current.has(symbol)) return
     pending.current.add(symbol)
+    setSpecErrors((m) => Object.fromEntries(Object.entries(m).filter(([s]) => s !== symbol)))
     api<Snapshot>(`/api/market/${encodeURIComponent(symbol)}`)
       .then((s) => setSpecs((m) => ({ ...m, [symbol]: s })))
-      .catch(() => pending.current.delete(symbol))
+      .catch((e) => {
+        pending.current.delete(symbol)
+        setSpecErrors((m) => ({ ...m, [symbol]: (e as Error).message }))
+      })
+  }, [])
+
+  const loadChain = useCallback(() => {
+    setChain({ status: 'loading', chain: null })
+    api<Chain>('/api/options?underlying=ETH&expiries=2&strikes=8')
+      .then((c) => setChain({ status: 'ready', chain: c }))
+      .catch(() => setChain({ status: 'error', chain: null }))
   }, [])
 
   // Start every page load from a clean server session so UI and server agree.
   useEffect(() => {
-    api('/api/reset', 'POST').finally(() => setReady(true))
+    api('/api/reset', 'POST')
+      .then(() => setLog(EMPTY_LOG))
+      .catch((e) => setLog({ ...EMPTY_LOG, status: 'error', error: (e as Error).message }))
+      .finally(() => setReady(true))
     ensureSpec('ETHUSD')
-    api<Chain>('/api/options?underlying=ETH&expiries=2&strikes=8').then(setChain).catch(() => setChain(null))
-    const loadHealth = () => api<Health>('/api/health').then(setHealth).catch(() => setHealth(null))
+    loadChain()
+    const loadHealth = () => api<Health>('/api/health')
+      .then((h) => setHealth({ status: 'ready', health: h }))
+      .catch(() => setHealth({ status: 'error', health: null }))
     loadHealth()
     const t = setInterval(loadHealth, 30_000)
     return () => clearInterval(t)
-  }, [ensureSpec])
+  }, [ensureSpec, loadChain])
 
   // Save the position (debounced). Server validates symbols against live Delta products.
   useEffect(() => {
@@ -78,24 +89,67 @@ export default function App() {
       symbol: r.symbol, side: r.side, size_coin: Number(r.size_coin), entry: r.entry ? Number(r.entry) : null,
     }))
     if (legs.some((l) => !(l.size_coin > 0) || (l.entry !== null && !(l.entry > 0)))) {
-      setPositionStatus('sizes and entries must be positive numbers')
+      setPosition({ kind: 'invalid', text: 'Sizes and entries must be numbers above 0.' })
       return
     }
-    setPositionStatus('saving…')
+    setPosition({ kind: 'saving', text: 'Saving…' })
+    let live = true // a slower, older save must not overwrite the status of a newer one
     const t = setTimeout(() => {
       api('/api/position', 'PUT', { legs })
-        .then(() => setPositionStatus(approved ? 'saved · card risk baseline stays as approved' : 'saved'))
-        .catch((e) => setPositionStatus(`not saved: ${(e as Error).message}`))
+        .then(() => live && setPosition({ kind: 'saved', text: approved ? 'Saved. Risk at signing is unchanged.' : 'Saved' }))
+        .catch((e) => live && setPosition({ kind: 'error', text: `Position not saved: ${(e as Error).message}` }))
     }, 400)
-    return () => clearTimeout(t)
-  }, [rows, ready]) // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { live = false; clearTimeout(t) }
+  }, [rows, ready, positionAttempt]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => rows.forEach((r) => ensureSpec(r.symbol)), [rows, ensureSpec])
+  useEffect(() => { center.current?.scrollTo({ top: 0 }) }, [step])
 
   const refreshLog = () =>
     api<{ entries: LogEntry[]; chain_ok: boolean }>('/api/log')
-      .then((l) => { setLog(l); setLogVersion((n) => n + 1) })
-      .catch(() => undefined)
+      .then((l) => { setLog({ status: 'ready', ...l }); setLogVersion((n) => n + 1) })
+      .catch((e) => setLog((l) => ({ ...l, status: 'error', error: (e as Error).message })))
+
+  async function runDraft(answer?: number) {
+    setBusy(answer ? 'answer' : 'draft')
+    setError(null)
+    try {
+      const d = await api<Draft>('/api/card/draft', 'POST', { text, answer_size_coin: answer ?? null })
+      setDraft(d)
+      setAnswered(!!answer)
+      setEdit(d.card ? { size: String(d.card.max_order_coin), budget: String(d.card.max_added_loss_inr) } : null)
+      setStep(d.clarifying_question ? 2 : 3)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function sign() {
+    if (!draft?.card || !edit) return
+    setBusy('approve')
+    setError(null)
+    try {
+      const card: Card = { ...draft.card, max_order_coin: Number(edit.size), max_added_loss_inr: Number(edit.budget) }
+      const res = await api<Omit<Approved, 'approval_scenario' | 'approval_legs' | 'approval_market'>>('/api/card/approve', 'POST', { card, scenario })
+      setApproved({ ...res, approval_scenario: scenario, approval_legs: toLegs(rows), approval_market: specs })
+      setUsedCoin(0)
+      setLast(null)
+      setDraft(null)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  function onChecked(r: CheckResponse) {
+    setUsedCoin(r.used_coin)
+    setLast(r)
+    setExplanations((m) => ({ ...m, [r.log_entry.seq]: r.explanation }))
+    refreshLog()
+  }
 
   async function markFilled(seq: number): Promise<void> {
     const s = await api<{ legs: { symbol: string; qty_coin: number; entry: number | null }[] }>('/api/order/fill', 'POST', { seq })
@@ -107,35 +161,77 @@ export default function App() {
   }
 
   function reset() {
+    setResetting(true)
     api('/api/reset', 'POST').then(() => {
       setApproved(null)
+      setDraft(null)
+      setAnswered(false)
+      setError(null)
+      setText(DEFAULT_TASK)
+      setStep(1)
       setUsedCoin(0)
-      setLog({ entries: [], chain_ok: true })
+      setLast(null)
+      setExplanations({})
+      setLog(EMPTY_LOG)
       setLogVersion((n) => n + 1)
       setRows([...DEFAULT_ROWS])
       setEpoch((n) => n + 1)
-    })
+      toast.dismiss()
+    }).catch((e) => toast.error('Could not reset the session', { description: (e as Error).message }))
+      .finally(() => setResetting(false))
   }
 
-  const onApproved = (a: Approved | null) => {
-    setApproved(a)
-    setUsedCoin(0)
-  }
-  const onChecked = (r: CheckResponse) => {
-    setUsedCoin(r.used_coin)
-    refreshLog()
-  }
+  const checks = log.entries.filter((e) => e.kind === 'check').length
+  const drafted = !!draft?.card || !!approved
+  const asking = !!draft?.clarifying_question
+  const steps: StepInfo[] = [
+    { n: 1, title: 'Describe plan', note: 'Position and task', done: !!draft || !!approved, enabled: true },
+    { n: 2, title: 'Answer question', note: asking ? 'Pick a size' : answered ? 'Answered' : drafted ? 'Not needed' : 'Only if the task is vague', done: drafted && !asking, enabled: asking },
+    { n: 3, title: 'Review & sign', note: draft?.card ? 'Waiting for your signature' : approved ? 'Signed' : 'Rules R1 to R5', done: !!approved && !draft, enabled: !!draft?.card || (!!approved && !asking) },
+    { n: 4, title: 'Trade under mandate', note: approved ? `${checks} ${checks === 1 ? 'order' : 'orders'} checked` : 'Sign a mandate first', done: false, enabled: !!approved },
+  ]
 
   return (
-    <>
-      <Header health={health} onReset={reset} />
-      <main className="grid">
-        <TraderPanel key={`t${epoch}`} rows={rows} setRows={setRows} positionStatus={positionStatus} specs={specs} ensureSpec={ensureSpec}
-                     chain={chain} approved={approved} setApproved={onApproved} scenario={scenario} setScenario={setScenario} />
-        <OrderPanel key={`o${epoch}`} chain={chain} specs={specs} ensureSpec={ensureSpec} rows={rows} approved={approved}
-                    scenario={scenario} onChecked={onChecked} onFill={markFilled} />
-        <LogPanel approved={approved} usedCoin={usedCoin} entries={log.entries} chainOk={log.chain_ok} version={logVersion} />
-      </main>
-    </>
+    <Tabs defaultValue="trade" className="flex min-h-dvh flex-col gap-0 lg:h-dvh lg:overflow-hidden">
+      <Header health={health} approved={approved} onReset={reset} resetting={resetting} />
+
+      {/* Both tabs stay mounted so switching never loses a half-typed order or edited assumptions. */}
+      <TabsContent forceMount value="trade" className="min-h-0 data-[state=inactive]:hidden">
+        <main className="grid h-full gap-4 p-4 lg:grid-cols-[13.5rem_minmax(0,1fr)_19rem] xl:grid-cols-[15rem_minmax(0,1fr)_20rem] min-[100rem]:grid-cols-[17rem_minmax(0,1fr)_25rem]">
+          <aside className="scroll-thin flex flex-col gap-5 rounded-xl border bg-card p-3 lg:min-h-0 lg:overflow-y-auto">
+            <Stepper steps={steps} current={step} onSelect={(s) => { setError(null); setStep(s) }} />
+            <div className="border-t px-2 pt-4"><ScenarioControls scenario={scenario} setScenario={setScenario} /></div>
+            <div className="mt-auto border-t px-2 pt-4 pb-1"><FeedStatus health={health} /></div>
+          </aside>
+
+          <div ref={center} className="scroll-thin rounded-xl border bg-card p-5 lg:min-h-0 lg:overflow-y-auto">
+            <div className={step === 4 ? '' : 'mx-auto max-w-3xl'}>
+              {step === 1 && (
+                <DescribeStep rows={rows} setRows={setRows} status={position} specs={specs} chain={chain} text={text} setText={setText}
+                              busy={busy} error={error} onDraft={() => runDraft()} onRetryPosition={() => setPositionAttempt((n) => n + 1)} />
+              )}
+              {step === 2 && draft && <QuestionStep draft={draft} busy={busy} error={error} onAnswer={runDraft} />}
+              {step === 3 && (
+                <ReviewStep draft={draft} approved={approved} edit={edit} setEdit={setEdit} busy={busy} error={error} onSign={sign} onTrade={() => setStep(4)} />
+              )}
+              {approved && (
+                <div hidden={step !== 4}>
+                  <OrderPanel key={epoch} chain={chain} onRetryChain={loadChain} specs={specs} specErrors={specErrors} ensureSpec={ensureSpec} rows={rows} approved={approved}
+                              usedCoin={usedCoin} last={last} scenario={scenario} onChecked={onChecked} onFill={markFilled} />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <Ledger key={epoch} log={log} explanations={explanations} version={logVersion} onRetry={refreshLog} />
+        </main>
+      </TabsContent>
+
+      <TabsContent forceMount value="ops" className="scroll-thin min-h-0 overflow-y-auto data-[state=inactive]:hidden">
+        <OpsView version={logVersion} ready={ready} />
+      </TabsContent>
+      {/* Sized to sit inside the ledger column, clear of the order panel. */}
+      <Toaster position="bottom-right" closeButton offset={28} style={{ '--width': '18rem' } as React.CSSProperties} />
+    </Tabs>
   )
 }
