@@ -80,7 +80,7 @@ export function DemoButton({ onClick, disabled, className }: { onClick: () => vo
 
 export function DemoCaption({ text }: { text: string }) {
   return (
-    <div role="status" className="pointer-events-none fixed inset-x-0 bottom-12 z-40 flex justify-center px-4">
+    <div role="status" className="pointer-events-none fixed inset-x-0 top-17 z-40 flex justify-center px-4">
       <p className="rounded-lg border border-brand/60 bg-background px-4 py-2 text-center shadow-lg">
         <span className="font-medium"><Prose>{text}</Prose></span>
         <span className="ml-3 text-xs text-muted-foreground">Click or press any key to stop</span>

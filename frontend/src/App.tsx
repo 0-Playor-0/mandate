@@ -11,7 +11,7 @@ import OrderPanel, { type AgentHandle, type QuickLabel } from './OrderPanel'
 import { DescribeStep, QuestionStep, ReviewStep, type Busy, type PositionStatus } from './PlanSteps'
 import { toLegs } from './preview'
 import { FeedStatus, ScenarioControls, Stepper, type Step, type StepInfo } from './Rail'
-import type { Approved, Card, Chain, CheckResponse, CheckResult, Draft, Health, LogEntry, PositionRow, Scenario, Snapshot, Source } from './types'
+import type { Approved, Card, Chain, CheckResponse, CheckResult, Draft, Health, LogEntry, PositionRow, Scenario, Snapshot, Source, Value } from './types'
 import type { ChainState } from './ui'
 import { DemoCaption, useDemo, type DemoTools } from './useDemo'
 
@@ -55,6 +55,7 @@ export default function App() {
   const [explanations, setExplanations] = useState<Record<number, { text: string; source: Source }>>({})
   const [log, setLog] = useState<LogState>({ ...EMPTY_LOG, status: 'loading' })
   const [logVersion, setLogVersion] = useState(0)
+  const [value, setValue] = useState<Value | null>(null) // loaded by OpsView, also shown in the header
   const [ready, setReady] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [epoch, setEpoch] = useState(0) // bumps on reset to clear panel-local state
@@ -224,6 +225,7 @@ export default function App() {
       setLast(null)
       setExplanations({})
       setLog(EMPTY_LOG)
+      setValue(null)
       setLogVersion((n) => n + 1)
       setRows([...DEFAULT_ROWS])
       setEpoch((n) => n + 1)
@@ -322,7 +324,7 @@ export default function App() {
 
   return (
     <Tabs value={tab} onValueChange={(t) => goTo(t as Tab)} className="flex min-h-dvh flex-col gap-0 lg:h-dvh lg:overflow-hidden">
-      <Header health={health} approved={approved} onReset={reset} resetting={resetting} />
+      <Header health={health} approved={approved} value={value} onOpenOps={() => goTo('ops')} onReset={reset} resetting={resetting} />
 
       {/* All tabs stay mounted so switching never loses a half-typed order or edited assumptions. */}
       <TabsContent forceMount value="trade" className="min-h-0 data-[state=inactive]:hidden">
@@ -356,7 +358,7 @@ export default function App() {
       </TabsContent>
 
       <TabsContent forceMount value="ops" className="scroll-thin min-h-0 overflow-y-auto data-[state=inactive]:hidden">
-        <OpsView version={logVersion} ready={ready} />
+        <OpsView version={logVersion} ready={ready} onValue={setValue} />
       </TabsContent>
       <TabsContent forceMount value="inside-delta" className="min-h-0 data-[state=inactive]:hidden">
         <DeltaConcept key={epoch} order={orderContext} last={last} log={log} onEditMandate={editMandate} />

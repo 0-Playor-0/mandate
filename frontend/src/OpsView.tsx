@@ -30,12 +30,12 @@ function Stat({ label, note, className, children }: { label: string; note?: stri
   )
 }
 
-const Count = ({ to, prefix, suffix, indian }: { to: number; prefix?: string; suffix?: string; indian?: boolean }) => (
+export const Count = ({ to, prefix, suffix, indian }: { to: number; prefix?: string; suffix?: string; indian?: boolean }) => (
   <CountUp to={to} duration={0.8} separator="," prefix={prefix} suffix={suffix} grouping={indian ? 'indian' : 'thousands'} />
 )
 const Usd = ({ x }: { x: number }) => <Count to={Math.round(x)} prefix="$" />
 
-export default function OpsView({ version, ready }: { version: number; ready: boolean }) {
+export default function OpsView({ version, ready, onValue }: { version: number; ready: boolean; onValue: (v: Value) => void }) {
   const [proj, setProj] = useState<Projection>({ agent_traders: 1000, orders_per_trader_day: 20, fee_pct: 0.05 })
   const [value, setValue] = useState<Value | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -49,10 +49,10 @@ export default function OpsView({ version, ready }: { version: number; ready: bo
         orders_per_trader_day: String(proj.orders_per_trader_day),
         fee_pct: String(proj.fee_pct),
       })
-      api<Value>(`/api/value?${q}`).then((v) => { setValue(v); setError(null) }).catch((e) => setError((e as Error).message))
+      api<Value>(`/api/value?${q}`).then((v) => { setValue(v); onValue(v); setError(null) }).catch((e) => setError((e as Error).message))
     }, 250)
     return () => clearTimeout(t)
-  }, [proj, version, ready, attempt])
+  }, [proj, version, ready, attempt, onValue])
 
   const pr = value?.projection
   const empty = value && !value.orders_checked
