@@ -19,3 +19,6 @@ frontend/dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Delta screenshots (contain account IP)
+design/delta/
