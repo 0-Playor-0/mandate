@@ -150,7 +150,7 @@ export function useTour(steps: TourStep[], onFinish: () => void) {
 
 export type Tour = ReturnType<typeof useTour>
 
-/** The cursor, the ring, and the card. The card docks in a bottom corner, on the side away from what the tour points at. */
+/** The cursor, the ring, and the card. The card is one fixed size in one fixed place: top right over the order ticket on wide screens. */
 export function DemoStage({ tour, extra }: { tour: Tour; extra?: ReactNode }) {
   return tour.view && <Stage tour={tour} view={tour.view} extra={extra} />
 }
@@ -159,7 +159,7 @@ function Stage({ tour, view: { at, phase, caption, error, target, pressing }, ex
   const cursor = useRef<HTMLDivElement>(null)
   const ring = useRef<HTMLDivElement>(null)
   const nextButton = useRef<HTMLButtonElement>(null)
-  const [side, setSide] = useState<'left' | 'right'>('right')
+  const dockRef = useRef<HTMLElement>(null)
   const [hidden, setHidden] = useState(false)
   // Follow the elements themselves: the page can reflow under the cursor.
   useEffect(() => {
@@ -167,13 +167,13 @@ function Stage({ tour, view: { at, phase, caption, error, target, pressing }, ex
     const follow = () => {
       const r = target && find(target)?.getBoundingClientRect()
       if (ring.current) ring.current.style.visibility = r && r.width ? 'visible' : 'hidden'
-      if (r && r.width) {
-        setSide(r.left + r.width / 2 > window.innerWidth / 2 ? 'left' : 'right')
-        if (cursor.current && ring.current) {
-          if (phase === 'acting') cursor.current.style.transform = `translate(${r.left + r.width * 0.6}px, ${r.top + r.height * 0.6}px)`
-          Object.assign(ring.current.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` })
-        }
+      if (r && r.width && cursor.current && ring.current) {
+        if (phase === 'acting') cursor.current.style.transform = `translate(${r.left + r.width * 0.6}px, ${r.top + r.height * 0.6}px)`
+        Object.assign(ring.current.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` })
       }
+      // One fixed place on wide screens: the top of the order ticket, just under the price strip.
+      const main = document.querySelector('main')?.getBoundingClientRect()
+      if (dockRef.current) dockRef.current.style.top = window.innerWidth >= 1024 && main ? `${Math.max(8, main.top + 8)}px` : ''
       frame = requestAnimationFrame(follow)
     }
     follow()
@@ -186,7 +186,8 @@ function Stage({ tour, view: { at, phase, caption, error, target, pressing }, ex
   const next = (
     <Button ref={nextButton} size="xs" className="px-3" onClick={tour.next}>{at + 1 === tour.total ? 'Finish' : 'Next'} <ArrowRight aria-hidden="true" /></Button>
   )
-  const dock = cn('pointer-events-auto absolute bottom-10 max-sm:inset-x-3', side === 'left' ? 'sm:left-4' : 'sm:right-4')
+  // Same box every step: fixed width and height, top right on wide screens, bottom edge on narrow ones.
+  const dock = 'pointer-events-auto absolute max-lg:inset-x-3 max-lg:bottom-10 lg:right-4'
   return (
     <div className="pointer-events-none fixed inset-0 z-40">
       <div ref={ring} aria-hidden="true" className={cn('absolute rounded-lg border-2 border-[#ef8f49] transition-opacity duration-300', !target && 'opacity-0', phase === 'acting' && 'bg-[#ef8f49]/10 delay-300')}>
@@ -199,13 +200,13 @@ function Stage({ tour, view: { at, phase, caption, error, target, pressing }, ex
         </svg>
       </div>
       {hidden ? (
-        <section aria-label="Guided tour" className={cn(dock, 'flex items-center gap-2 rounded-md border border-[#ef8f49] bg-background px-2.5 py-1.5 shadow-[0_4px_20px_#000]')}>
+        <section ref={dockRef} aria-label="Guided tour" className={cn(dock, 'flex items-center gap-2 rounded-md border border-[#ef8f49] bg-background px-2.5 py-1.5 shadow-[0_4px_20px_#000]')}>
           {step}
           <Button variant="ghost" size="xs" onClick={() => setHidden(false)} title="Show the tour card"><ChevronUp aria-hidden="true" /> Show</Button>
           {phase === 'card' && next}
         </section>
       ) : (
-        <section aria-label="Guided tour" aria-live="polite" className={cn(dock, 'flex flex-col gap-2 rounded-lg border border-[#ef8f49] bg-background p-4 shadow-[0_4px_20px_#000] sm:w-[22rem]')}>
+        <section ref={dockRef} aria-label="Guided tour" aria-live="polite" className={cn(dock, 'flex h-[17rem] flex-col gap-1.5 rounded-lg border border-[#ef8f49] bg-background p-4 shadow-[0_4px_20px_#000] lg:w-[21rem]')}>
           <div className="flex items-center gap-1">
             {step}
             <span className="ml-auto" />
@@ -213,13 +214,18 @@ function Stage({ tour, view: { at, phase, caption, error, target, pressing }, ex
             <Button variant="ghost" size="icon-xs" onClick={tour.exit} title="End the tour (Esc)" aria-label="End the tour"><X aria-hidden="true" /></Button>
           </div>
           <h2 className="text-base leading-snug font-semibold"><Prose>{phase === 'card' && card ? card.title : phase === 'error' ? 'This step failed' : caption}</Prose></h2>
-          {phase === 'error' && <p role="alert" className="text-block">{error}</p>}
-          {phase === 'card' && card && <>
-            <p className="leading-snug"><Prose>{card.happened}</Prose></p>
-            <p className="text-sm leading-snug text-muted-foreground"><Prose>{card.matters}</Prose></p>
-          </>}
-          {phase !== 'acting' && (
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+            {phase === 'acting' && <p className="text-sm text-muted-foreground">Watch the cursor: it clicks the real controls.</p>}
+            {phase === 'error' && <p role="alert" className="text-block">{error}</p>}
+            {phase === 'card' && card && (
+              <dl className="flex flex-col gap-2 text-sm leading-snug">
+                <div><dt className="text-[11px] text-muted-foreground">What happened</dt><dd><Prose>{card.happened}</Prose></dd></div>
+                <div><dt className="text-[11px] text-muted-foreground">Why it matters</dt><dd><Prose>{card.matters}</Prose></dd></div>
+              </dl>
+            )}
+          </div>
+          {(
+            <div className="flex min-h-6 flex-wrap items-center gap-1.5">
               {phase === 'card' && card?.source && <SourceTag source={card.source} />}
               {phase === 'card' && card?.time && <span className="text-xs text-muted-foreground"><Prose>{`${istClock(card.time)} IST`}</Prose></span>}
               <span className="ml-auto" />
