@@ -102,3 +102,27 @@
 @utility hatch {
   background-image: repeating-linear-gradient(-45deg, currentColor 0 2px, transparent 2px 6px);
 }
+
+/* Explore mode: a quiet pulsing ring on the control for the next "Try this" item. */
+@keyframes hint {
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--brand) 30%, transparent); }
+}
+[data-hint="draft"] [data-demo="draft"],
+[data-hint="answer"] [data-demo="answer-0"],
+[data-hint="answer"] [data-demo="answer-1"],
+[data-hint="answer"] [data-demo="answer-2"],
+[data-hint="sign"] [data-demo="sign"],
+[data-hint="ex-short"] [data-demo="ex-short"],
+[data-hint="ex-calls"] [data-demo="ex-calls"],
+[data-hint="submit"] [data-demo="submit"],
+[data-hint="tab-inbox"] [data-demo="tab-inbox"],
+[data-hint="send"] [data-demo="send"],
+[data-hint="tab-impact"] [data-demo="tab-impact"] {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: 5px;
+  animation: hint 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-hint] [data-demo] { animation: none; }
+}

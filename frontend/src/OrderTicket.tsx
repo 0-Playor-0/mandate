@@ -95,7 +95,7 @@ export function OrderTicket({ order, specs, rows, chain, onRetryChain, last }: {
       <Button type="submit" size="lg" data-demo="submit" className={cn('font-semibold text-white', buy ? 'bg-pass hover:bg-pass/90' : 'bg-block hover:bg-block/90')} disabled={!order.canSubmit}>
         {order.busy ? 'Checking…' : `${buy ? 'Long' : 'Short'} ${optionLabel(form.symbol)}`}
       </Button>
-      <OrderCheck order={order} />
+      <div data-demo="verdict"><OrderCheck order={order} /></div>
       {order.decided && last?.result === order.decided && (
         <p className="text-xs text-muted-foreground"><SourceTag source={last.explanation.source} /> <Prose>{last.explanation.text}</Prose></p>
       )}

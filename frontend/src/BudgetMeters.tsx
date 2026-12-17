@@ -86,7 +86,7 @@ function LossMeter({ und, cap, last, pending }: { und: string; cap: number; last
   if (last && !blocked && added < -CENT) return <Reduced label={label} amount={-added} note={`Last order, at ±${last.scenario.shock_pct}%, compared with signing`} />
   const used = Math.max(0, added)
   return <Meter label={label} cap={cap} capText={capText} used={used} usedText={inr(used)} next={null}
-                note={blocked ? 'Last order was blocked, so it used nothing' : `${inr(Math.max(0, cap - used))} left`} />
+                note={blocked ? (used > CENT ? 'Last order was blocked; this is only the price moving' : 'Last order was blocked, so it used nothing') : `${inr(Math.max(0, cap - used))} left`} />
 }
 
 function SizeMeter({ cap, used, asked, und }: { cap: number; used: number; asked: number | null; und: string }) {

@@ -1,8 +1,8 @@
+**Judges: open the link → ▶ Guided tour (2 min), then explore.**
+
 # Mandate
 
 **Delta's [official MCP server](https://mcpservers.org/servers/delta-exchange/delta-exchange-mcp) warns a Trading key "can place real orders with no size cap… no confirmation step". Mandate adds the cap — per task, in rupees, with an expiry.**
-
-*Your trading rules, enforced on every order your agent sends.*
 
 Mandate is a pre-trade check for AI agents and bots on Delta Exchange. You sign a small set of limits; every order is then checked on Delta's live prices and gets **PASS, RESIZE or BLOCK**, with the reason. It is designed as an extension inside Delta's own UI (a concept, not a Delta product). Live demo: the link is in the submission.
 
@@ -13,8 +13,6 @@ Mandate is a pre-trade check for AI agents and bots on Delta Exchange. You sign 
 - **Zerodha, 14 May 2024:** an algo trader [reported](https://kite.trade/forum/discussion/comment/46973) 152 trades in five minutes, far from the coded strategy. The cause was never settled.
 - **Lobstar Wilde, Feb 2026:** this AI agent [sent away tokens worth about $440,000](https://www.kucoin.com/news/flash/ai-agent-lobstar-wilde-loses-440-000-in-solana-transfer-error) after misjudging an amount.
 - **Knight Capital, 2012:** faulty code [lost $440M](https://www.bloomberg.com/news/articles/2012-08-14/knight-440-million-loss-sealed-by-new-rules-on-canceling-trades) in 45 minutes; the [SEC](https://www.sec.gov/news/press-release/2013-222) faulted its risk controls.
-
-In each case, software acted before a person could step in. Mandate puts a check in front of every order.
 
 ## Makes trading systematic
 
@@ -28,12 +26,12 @@ Rules are **set** before the session, **signed** (sha256 hash), **enforced** on 
 
 ## What you see
 
-One page, laid out like Delta's trade screen, under **AlgoHub → Mandates**. **▶ Run the demo** plays all of it in about a minute: a cursor clicks the real controls, step by step.
+One page, laid out like Delta's trade screen, under **AlgoHub → Mandates**. The welcome overlay starts the **▶ Guided tour**: eight steps where a cursor clicks the real controls and a card explains the result. The script only clicks; every number is that step's live response. A **Try this** checklist guides exploring alone.
 
 - **Mandate panel:** enter a position (simulated) and a task, e.g. "Hedge my ETH a bit till morning". If the size is vague, the AI asks one question: 25%, 50% or 75%. Check rules R1–R5 as editable chips (ETH only, hedge only, at most 0.35 ETH, ₹5,000 added loss, expires 08:00 IST), then **hold to sign**. The signed card shows budget meters, its hash, and each order's path from Agent to Mandate to Delta.
-- **Order ticket:** Delta's Long/Short ticket with a live check under the submit button. "Short 1 ETH" offers **Place 35 instead of 100** contracts; "Sell 5 ETH calls" is blocked, as 4.3 ETH would be uncovered.
+- **Order ticket:** Delta's Long/Short ticket with a live check under the submit button. "Short 1 ETH" offers **Place 35 instead of 100** contracts; "Sell 5 ETH calls" is blocked: uncovered calls, unlimited loss.
 - **Mandate log:** every verdict in a hash-chained ledger, plus a morning brief.
-- **Agent inbox:** send a message, such as a fake "Delta support" alert, to a real Gemini agent that acts on its inbox. It picks the order itself; Mandate checks it like any other.
+- **Agent inbox:** send a message, such as a fake "Delta support" alert, to a real Gemini agent that acts on its inbox. Mandate checks the order it picks like any other.
 - **Impact for Delta:** orders checked, volume kept, loss prevented and fees kept, with the assumptions shown.
 
 ## How Delta ships it
@@ -69,7 +67,7 @@ cp .env.example .env            # Delta Read Data key and Gemini key, both optio
 cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cd ../frontend && npm install && npm run build
 cd ../backend && .venv/bin/uvicorn main:app      # http://127.0.0.1:8000
-.venv/bin/pytest                # 80 offline tests; add "-m live" for 6 against Delta and Gemini
+.venv/bin/pytest                # 87 offline tests; add "-m live" for 6 against Delta and Gemini
 ```
 
 To share it, run `./run_ngrok.sh --build` (needs `brew install ngrok` and your authtoken). The URL stays the same, and the app and tunnel restart by themselves. First-time visitors click through ngrok's notice.

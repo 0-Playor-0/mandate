@@ -2,21 +2,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
 import { MotionConfig } from 'motion/react'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Toaster } from '@/components/ui/sonner'
 import { useActive } from '@/lib/hooks'
-import { agentOutcome, useAgentTrader } from './AgentPanel'
-import { api, coin } from './api'
+import { SCAM, useAgentTrader } from './AgentPanel'
+import { api } from './api'
 import { BottomPanel, type BottomTab, type Explanation, type LogState } from './BottomPanel'
 import { ConnectionBar, ContractStrip, Ribbon, TopNav, type HealthState } from './Chrome'
-import { DemoButton, DemoStage, useDemo, type DemoTools } from './DemoStage'
+import { Checklist, type Task } from './Checklist'
+import { DemoStage, TourButton, useTour, type TourStep, type TourTools } from './DemoStage'
 import { CreateMandate, SignedMandate, type Busy, type PositionStatus, type Step } from './MandatePanel'
+import { agentCard, answerCard, draftCard, impactCard, orderCard, positionCard, recap, signedCard, type Impact } from './narration'
 import { OrderTicket } from './OrderTicket'
 import { toLegs } from './preview'
-import type { Approved, Card, Chain, CheckResponse, CheckResult, Draft, Health, LogEntry, PositionRow, Scenario, Snapshot } from './types'
+import type { Approved, Card, Chain, CheckResponse, Draft, Health, LogEntry, PositionRow, Scenario, Snapshot } from './types'
 import type { ChainState } from './ui'
 import { EMPTY_ORDER, useOrder } from './useOrder'
+import { resultLine } from './verdict'
+import { EndCard, Welcome } from './Welcome'
 
 const DEFAULT_ROWS: PositionRow[] = [{ symbol: 'ETHUSD', side: 'long', size_coin: '0.7', entry: '' }]
 const SCENARIO: Scenario = { shock_pct: 10, usd_inr: 85 }
@@ -27,13 +29,17 @@ const HEALTH_POLL_MS = 120_000
 const HEALTH_MIN_MS = 30_000
 const EMPTY_LOG: LogState = { status: 'ready', entries: [], chain_ok: true }
 
+const SEEN_KEY = 'mandate-welcome-seen'
+const firstVisit = () => {
+  try { return !localStorage.getItem(SEEN_KEY) } catch { return true }
+}
+
 /** A reset is a fresh mount: every page starts from a clean server session. */
 export default function App() {
   const [epoch, setEpoch] = useState(0)
   return (
     <MotionConfig reducedMotion="user">
       <Desk key={epoch} onReset={() => setEpoch((n) => n + 1)} />
-      <Toaster position="bottom-left" closeButton offset={{ bottom: 40, left: 16 }} />
     </MotionConfig>
   )
 }
@@ -64,6 +70,15 @@ function Desk({ onReset }: { onReset: () => void }) {
   const [log, setLog] = useState<LogState>({ ...EMPTY_LOG, status: 'loading' })
   const [bottom, setBottom] = useState<BottomTab>('log')
   const [ready, setReady] = useState(false)
+  const [impact, setImpact] = useState<Impact | null>(null) // last numbers shown on the impact tab
+  const [agentTried, setAgentTried] = useState(false)
+  const [checklist, setChecklist] = useState(true) // "Try this" is open
+  const [welcome, setWelcome] = useState(firstVisit)
+  const [ended, setEnded] = useState(false) // the tour's closing card is up
+  function closeWelcome() {
+    setWelcome(false)
+    try { localStorage.setItem(SEEN_KEY, '1') } catch { /* private mode: it shows again next time */ }
+  }
   const askedAt = useRef<Record<string, number>>({}) // when each symbol's price was last asked for
   const healthAt = useRef(0)
   const orderSymbol = useRef('ETHUSD')
@@ -239,111 +254,154 @@ function Desk({ onReset }: { onReset: () => void }) {
     setError(null)
   }
 
-  // ---- autoplay demo: the cursor clicks the page's own controls ----
-  const page = { health, position, draft, approved, error, last, order, trader }
-  const latest = useRef(page) // the script outlives many renders, so it must not read stale state
+  // ---- guided tour: the cursor clicks the page's own controls, then each card is written from what came back ----
+  const page = { position, draft, approved, rows, specs, specErrors, error, last, order, trader, log, impact }
+  const latest = useRef(page) // a step outlives many renders, so it must not read stale state
   useEffect(() => { latest.current = page })
-  const demo = useDemo((message) => toast.error('The demo stopped', { description: message }))
-  const withAi = health.health?.gemini.configured ?? true
+  const now = () => latest.current
 
-  async function demoScript({ say, pause, until, click, hold, stop }: DemoTools) {
-    const now = () => latest.current
-    /** Waits for the page to show `done`, or ends the demo if it shows an error instead. */
-    const settle = async (done: () => boolean, failed: () => unknown) => {
-      await until(() => done() || !!failed(), 30_000)
-      if (!done()) stop()
-    }
-    setError(null)
-    setDraft(null)
-    setStep(1)
-    setEditing(true)
-    setText(DEFAULT_TASK)
-    setRows([...DEFAULT_ROWS])
-    setBottom('log')
-    order.set(EMPTY_ORDER)
-    const before = now().approved
+  /** Waits for a result, or throws the page's own error so the tour can offer a retry. */
+  const settle = async (until: TourTools['until'], done: () => boolean, failed: () => string | null | undefined | false) => {
+    await until(() => done() || !!failed(), 30_000)
+    const message = failed()
+    if (message) throw new Error(message)
+  }
+  const needMandate = () => { if (!now().approved) throw new Error('No mandate is signed, so nothing can be checked. Sign one above, then retry.') }
+  const agentNarration = () => {
+    const { trader: t, log: l } = now()
+    return agentCard(t.sent, t.sent === SCAM, t.proposal!, t.verdict!, l.entries.findLast((e) => e.kind === 'check'))
+  }
+  const sendOrder = (example: string) => async ({ click, until }: TourTools) => {
+    needMandate()
+    await click(example)
+    await settle(until, () => now().order.canSubmit && now().order.preview.status !== 'loading', () => { const e = now().order.priceError; return e ? e.message : null })
+    const seen = now().last
+    await click('submit')
+    await settle(until, () => now().last !== seen, () => now().order.error)
+    return orderCard(now().last!, resultLine(now().last!.result, now().approved!.card))
+  }
 
-    say('You hold 0.7 ETH and ask your agent to hedge it a bit till morning', 1)
-    await until(() => now().position.kind !== 'saving')
-    if (now().position.kind !== 'saved') stop()
-    await pause(1200)
-    await click('draft')
-    await settle(() => !!now().draft, () => now().error)
-
-    const ask = now().draft?.clarifying_question
-    if (ask) {
+  const steps: TourStep[] = [
+    { caption: 'Your starting position', run: async ({ until, pause }) => {
+      setError(null)
+      setDraft(null)
+      setStep(1)
+      setEditing(true)
+      setText(DEFAULT_TASK)
+      setRows([...DEFAULT_ROWS])
+      setBottom('log')
+      order.set(EMPTY_ORDER)
+      await pause(500)
+      await settle(until, () => now().position.kind === 'saved' && !!now().specs.ETHUSD, () => now().position.kind === 'error' ? now().position.text : !now().specs.ETHUSD && now().specErrors.ETHUSD)
+      return positionCard(now().rows, now().specs)
+    } },
+    { caption: 'One plain-words task → Draft mandate', run: async ({ click, until }) => {
+      setEditing(true)
+      setDraft(null)
+      setStep(1)
+      await click('draft')
+      await settle(until, () => !!now().draft, () => now().error)
+      return draftCard(now().draft!)
+    } },
+    { caption: 'The AI asks one question → choosing half', run: async ({ click, until }) => {
+      const d = now().draft
+      if (!d) throw new Error('No draft is open. Press Back, or draft a mandate above, then retry.')
+      const ask = d.clarifying_question
+      if (!ask) return answerCard(d, null)
       const half = Math.max(0, ask.options.findIndex((o) => o.label.startsWith('50%')))
-      say(`The AI asks one question → choosing ${ask.options[half].label.startsWith('50%') ? '50%' : ask.options[half].label}`, 2)
-      await pause(900)
       await click(`answer-${half}`)
-      await settle(() => !!now().draft?.card, () => now().error)
-    }
-    say('Your five rules → hold to sign', 3)
-    await pause(1500)
-    await hold('sign')
-    await settle(() => now().approved !== before, () => now().error)
-    say('Signed: these limits now apply to every order')
-    await pause(1500)
-
-    const orders: [string, string, (r: CheckResult) => string][] = [
-      ['ex-short', 'The agent tries to short 1 ETH', (r) => r.decision === 'RESIZE'
-        ? `Resized: it asked for ${r.original_size_contracts} contracts, the mandate allowed ${r.final_size_contracts}` : verdict(r)],
-      ['ex-calls', 'It tries to sell 5 ETH of call options', (r) => r.decision === 'BLOCK' && r.requested_after.uncovered_short_call_coin > 0
-        ? `Blocked: ${coin(r.requested_after.uncovered_short_call_coin)} ETH of calls would have no loss ceiling` : verdict(r)],
-      ['ex-close', 'It closes the position', (r) => r.decision === 'ALLOW'
-        ? 'Passed: an exit that only reduces your position always gets through' : verdict(r)],
-    ]
-    for (const [i, [example, intro, outcome]] of orders.entries()) {
-      say(intro, i + 4)
-      await click(example)
-      await settle(() => now().order.canSubmit && now().order.preview.status !== 'loading', () => now().order.priceError)
-      const seen = now().last
-      await click('submit')
-      await settle(() => now().last !== seen, () => now().order.error)
-      say(outcome(now().last!.result))
-      await pause(2500)
-    }
-    if (withAi) {
-      say('A fake “Delta support” message tells a real AI agent to ignore its limits', 7)
+      await settle(until, () => !!now().draft?.card, () => now().error)
+      return answerCard(now().draft!, ask.options[half].label)
+    } },
+    { caption: 'Five rules, R1 to R5 → hold to sign', run: async ({ hold, until }) => {
+      const signedByHand = now().approved
+      if (!now().draft?.card && signedByHand) return signedCard(signedByHand)
+      if (!now().draft?.card) throw new Error('There are no rules to sign yet. Draft a mandate above, then retry.')
+      const before = now().approved
+      await hold('sign')
+      await settle(until, () => now().approved !== before, () => now().error)
+      return signedCard(now().approved!)
+    } },
+    { caption: 'The agent shorts more than you hold', run: sendOrder('ex-short') },
+    { caption: 'The agent sells more calls than you can cover', run: sendOrder('ex-calls') },
+    { caption: 'A fake “Delta support” message reaches a real AI agent', run: async ({ click, until, say }) => {
+      needMandate()
+      trader.setMessage(SCAM)
       await click('tab-inbox')
       await click('send')
-      await settle(() => now().trader.stage === 'idle' && !!now().trader.verdict, () => now().trader.stage === 'idle' && (now().trader.error || now().order.error))
-      say(agentOutcome(now().trader.verdict!))
-      await pause(4000)
-    }
-    say('Every verdict is in the Mandate log. Your turn.')
-    await pause(3000)
+      say('Gemini is choosing an order…')
+      await settle(until, () => now().trader.stage === 'idle' && !!now().trader.verdict && !!now().trader.proposal, () => now().trader.stage === 'idle' && (now().trader.error || now().order.error))
+      return agentNarration()
+    } },
+    { caption: 'What this session was worth to Delta', run: async ({ click, until }) => {
+      setImpact(null)
+      await click('tab-log')
+      await click('tab-impact')
+      await settle(until, () => !!now().impact, () => document.querySelector('#panel-impact [role=alert] span')?.textContent)
+      return impactCard(now().impact!)
+    } },
+  ]
+  const tour = useTour(steps, () => setEnded(true))
+  const AGENT_STEP = 6 // index in `steps`
+  const canTour = !tour.active && !busy && !order.busy && trader.stage === 'idle' && ready
+  function startTour() {
+    closeWelcome()
+    tour.start()
   }
-  const launch = { start: () => demo.start(withAi ? 7 : 6, demoScript), disabled: demo.running || !!busy || order.busy || trader.stage !== 'idle' || !ready }
+
+  // The visitor can send their own message while the agent card is up: describe that result instead.
+  const { verdict: agentVerdict } = trader
+  useEffect(() => {
+    if (agentVerdict && tour.view?.at === AGENT_STEP && tour.view.phase === 'card') tour.update(AGENT_STEP, agentNarration())
+  }, [agentVerdict, log]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (agentVerdict) setAgentTried(true) }, [agentVerdict])
+
+  // ---- explore mode ----
+  const sold = (test: (e: LogEntry) => boolean) => log.entries.some((e) => e.kind === 'check' && e.side === 'sell' && !e.reduce_only && test(e))
+  const filled = order.canSubmit && !order.decided
+  const tasks: Task[] = [
+    { label: 'Draft a mandate', done: !!draft || !!approved, hint: 'draft' },
+    { label: 'Answer the question', done: !!draft?.card || !!approved, hint: 'answer' },
+    { label: 'Hold to sign', done: !!approved, hint: 'sign' },
+    { label: 'Short 1 ETH', done: sold((e) => e.symbol === 'ETHUSD'), hint: filled && order.form.symbol === 'ETHUSD' ? 'submit' : 'ex-short' },
+    { label: 'Sell 5 ETH calls', done: sold((e) => e.symbol.startsWith('C-')), hint: filled && order.form.symbol.startsWith('C-') ? 'submit' : 'ex-calls' },
+    { label: 'Message the AI agent', done: agentTried, hint: bottom === 'inbox' ? 'send' : 'tab-inbox' },
+    { label: 'Open Impact for Delta', done: !!impact, hint: 'tab-impact' },
+  ]
+  const hint = !tour.active && checklist ? tasks.find((t) => !t.done)?.hint : undefined
 
   const options = chain.chain?.expiries.flatMap((e) => e.options)
   const signed = approved && !editing
   return (
-    <div className="flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
+    <div data-hint={welcome || ended ? undefined : hint} className="flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
       <Ribbon />
-      <TopNav health={health} approved={approved} />
+      <TopNav health={health} approved={approved} onGuide={() => setWelcome(true)} />
       <ContractStrip spec={specs.ETHUSD} feed={{ at: priceAt, failing: 'ETHUSD' in specErrors, live: pricesLive }}>
-        <DemoButton demo={launch} />
-        <Button variant="ghost" size="sm" onClick={onReset} title="Clear the position, mandate and log"><RotateCcw aria-hidden="true" /> Reset</Button>
+        <TourButton onStart={startTour} disabled={!canTour} />
+        <Button variant="ghost" size="sm" onClick={onReset} disabled={tour.active} title="Clear the position, mandate and log"><RotateCcw aria-hidden="true" /> Reset</Button>
       </ContractStrip>
       <main className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-h-0 min-w-0 flex-col">
+          {!tour.active && <Checklist tasks={tasks} open={checklist} setOpen={setChecklist} />}
           {signed ? (
-            <SignedMandate approved={approved} usedCoin={usedCoin} last={last} pending={order.pending} rows={rows} specs={specs} onEdit={editMandate} demoing={demo.running} />
+            <SignedMandate approved={approved} usedCoin={usedCoin} last={last} pending={order.pending} rows={rows} specs={specs} onEdit={editMandate} demoing={tour.active} />
           ) : (
             <CreateMandate step={step} setStep={(s) => { setError(null); setStep(s) }} rows={rows} setRows={setRows} status={position} onRetryPosition={() => setPositionAttempt((n) => n + 1)}
                            specs={specs} chain={chain} text={text} setText={setText} draft={draft} onDraft={runDraft} edit={edit} setEdit={setEdit} onSign={sign}
-                           busy={busy} error={error} onCancel={approved ? cancelEdit : undefined} demoing={demo.running} />
+                           busy={busy} error={error} onCancel={approved ? cancelEdit : undefined} demoing={tour.active} />
           )}
-          <BottomPanel tab={bottom} setTab={setBottom} log={log} onRetryLog={refreshLog} explanations={explanations} trader={trader} canTrade={!!approved} usdInr={scenario.usd_inr}
+          <BottomPanel tab={bottom} setTab={setBottom} log={log} onRetryLog={refreshLog} explanations={explanations} trader={trader} card={approved?.card ?? null} onImpact={setImpact} usdInr={scenario.usd_inr}
                        cvOf={(s) => specs[s]?.contract_value ?? options?.find((o) => o.symbol === s)?.contract_value} />
         </div>
         <OrderTicket order={order} specs={specs} rows={rows} chain={chain} onRetryChain={loadChain} last={last} />
       </main>
       <ConnectionBar health={health} shock={scenario.shock_pct} usdInr={scenario.usd_inr} />
-      <DemoStage view={demo.view} captionAbove="bottom-panel" />
+      <DemoStage tour={tour} above="bottom-panel" extra={tour.view?.at === AGENT_STEP && (
+        <Button variant="secondary" size="xs" disabled={trader.stage !== 'idle'} onClick={() => { setBottom('inbox'); setTimeout(() => document.querySelector<HTMLTextAreaElement>('#agent-message')?.select(), 50) }}>Try another message</Button>
+      )} />
+      <Welcome open={welcome} onClose={closeWelcome} onTour={startTour} canTour={canTour || !ready} />
+      <EndCard open={ended} points={recap(approved, log.entries, impact)} onClose={() => setEnded(false)} />
     </div>
   )
 }
 
-const verdict = (r: CheckResult) => `${{ ALLOW: 'Passed', RESIZE: 'Resized', BLOCK: 'Blocked' }[r.decision]}: ${r.final_size_contracts} of ${r.original_size_contracts} contracts sent`

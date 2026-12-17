@@ -1,5 +1,8 @@
 export const usd = (x: number) => `$${Math.round(x).toLocaleString('en-US')}`
 
+/** Rupees, with paise while the amount is small enough for them to matter. */
+export const smallInr = (x: number) => `₹${x.toLocaleString('en-IN', { maximumFractionDigits: x < 100 ? 2 : 0 })}`
+
 export const istClock = (iso: string) =>
   new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })
 

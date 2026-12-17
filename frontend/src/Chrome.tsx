@@ -17,7 +17,7 @@ function Pill({ dot, title, children }: { dot: string; title?: string; children:
   return <span title={title} className="flex h-8 items-center gap-2 rounded-sm bg-card px-3 text-xs whitespace-nowrap"><span className={cn('size-1.5 rounded-full', dot)} />{children}</span>
 }
 
-export function TopNav({ health: { status, health }, approved }: { health: HealthState; approved: Approved | null }) {
+export function TopNav({ health: { status, health }, approved, onGuide }: { health: HealthState; approved: Approved | null; onGuide: () => void }) {
   const now = useNow()
   const left = approved && countdown(approved.card.expires_at, now)
   return (
@@ -30,6 +30,7 @@ export function TopNav({ health: { status, health }, approved }: { health: Healt
         <span aria-current="page" className="flex items-center gap-1.5 border-b-2 border-brand py-1 font-medium text-brand">
           Mandates <span className="rounded-sm bg-block px-1 py-px text-[10px] leading-tight font-semibold text-white">NEW</span>
         </span>
+        <button type="button" onClick={onGuide} className="rounded-sm py-1 outline-none hover:text-brand focus-visible:ring-2 focus-visible:ring-ring">Guide</button>
       </nav>
       <div className="flex flex-wrap items-center gap-2 md:ml-auto">
         {status === 'loading' ? <Pill dot="bg-muted-foreground">Checking Delta key…</Pill>

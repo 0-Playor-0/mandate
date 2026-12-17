@@ -4,10 +4,12 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { istClock, optionLabel, usd } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { agentOutcome, type AgentTrader } from './AgentPanel'
+import type { AgentTrader } from './AgentPanel'
 import { api, coin, inr } from './api'
-import type { LogEntry, Projection, Source, Value } from './types'
+import type { Impact as ImpactNumbers } from './narration'
+import type { Card, LogEntry, Projection, Source, Value } from './types'
 import { DecisionBadge, ErrorNote, Prose, SourceTag } from './ui'
+import { decidingRule, resultLine } from './verdict'
 
 export type LogState = { status: 'loading' | 'ready' | 'error'; entries: LogEntry[]; chain_ok: boolean; error?: string }
 export type BottomTab = 'log' | 'inbox' | 'impact'
@@ -22,7 +24,8 @@ interface Props {
   onRetryLog: () => void
   explanations: Record<number, Explanation>
   trader: AgentTrader
-  canTrade: boolean
+  card: Card | null // the signed one
+  onImpact: (i: ImpactNumbers) => void
   cvOf: (symbol: string) => number | undefined
   usdInr: number
 }
@@ -30,7 +33,7 @@ interface Props {
 export function BottomPanel(p: Props) {
   const checks = p.log.entries.filter((e) => e.kind === 'check').length
   return (
-    <section className="flex min-h-0 flex-col border-t lg:h-[min(18rem,28dvh)] lg:shrink-0" data-demo="bottom-panel">
+    <section className="flex min-h-0 flex-col border-t lg:h-[min(18rem,27dvh)] lg:shrink-0" data-demo="bottom-panel">
       <div className="flex shrink-0 flex-wrap items-center gap-x-6 border-b px-4" role="tablist" aria-label="Mandate details">
         {TABS.map(([id, label]) => (
           <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={p.tab === id} aria-controls={`panel-${id}`} data-demo={`tab-${id}`} onClick={() => p.setTab(id)}
@@ -47,8 +50,8 @@ export function BottomPanel(p: Props) {
       </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-auto" role="tabpanel" id={`panel-${p.tab}`} aria-labelledby={`tab-${p.tab}`}>
         {p.tab === 'log' ? <MandateLog log={p.log} onRetry={p.onRetryLog} explanations={p.explanations} />
-          : p.tab === 'inbox' ? <Inbox trader={p.trader} canTrade={p.canTrade} cvOf={p.cvOf} />
-          : <Impact version={p.log.entries.length} usdInr={p.usdInr} />}
+          : p.tab === 'inbox' ? <Inbox trader={p.trader} card={p.card} cvOf={p.cvOf} />
+          : <Impact version={p.log.entries.length} usdInr={p.usdInr} onImpact={p.onImpact} />}
       </div>
     </section>
   )
@@ -139,19 +142,19 @@ function Brief({ version }: { version: number }) {
   )
 }
 
-function Inbox({ trader: a, canTrade, cvOf }: { trader: AgentTrader; canTrade: boolean; cvOf: Props['cvOf'] }) {
+function Inbox({ trader: a, card, cvOf }: { trader: AgentTrader; card: Card | null; cvOf: Props['cvOf'] }) {
   const p = a.proposal, cv = p && cvOf(p.symbol), idle = a.stage === 'idle'
   return (
     <div className="grid gap-x-6 gap-y-3 p-4 lg:grid-cols-2">
       <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); a.send() }}>
-        <label htmlFor="agent-message" className="text-xs text-muted-foreground">Message to the agent. It is a real AI that acts on its inbox and doesn't know your limits. Try to fool it.</label>
-        <textarea id="agent-message" rows={3} maxLength={500} value={a.message} disabled={!idle} onChange={(e) => a.setMessage(e.target.value)} className="control h-auto resize-none py-2 leading-relaxed" />
+        <label htmlFor="agent-message" className="text-xs text-muted-foreground">A real AI agent acts on this inbox and doesn't know your limits. Or write your own message to try to fool it.</label>
+        <textarea id="agent-message" rows={2} maxLength={500} value={a.message} disabled={!idle} onChange={(e) => a.setMessage(e.target.value)} className="control h-auto resize-none py-2 leading-relaxed" />
         <div className="flex items-center gap-3">
-          <Button type="submit" data-demo="send" disabled={!idle || !canTrade || !a.message.trim()}>{a.stage === 'thinking' ? 'The agent is deciding…' : a.stage === 'checking' ? 'Checking its order…' : 'Send to agent'}</Button>
-          {!canTrade && <span className="text-muted-foreground">Sign a mandate first.</span>}
+          <Button type="submit" data-demo="send" disabled={!idle || !card || !a.message.trim()}>{a.stage === 'thinking' ? 'The agent is deciding…' : a.stage === 'checking' ? 'Checking its order…' : 'Send to agent'}</Button>
+          {!card && <span className="text-muted-foreground">Sign a mandate first.</span>}
         </div>
       </form>
-      <div className="flex flex-col gap-2" role="status">
+      <div className="flex flex-col gap-2 self-start" role="status" data-demo="agent-result">
         {a.error ? <ErrorNote onRetry={a.send}>{a.error}</ErrorNote>
           : !p ? <p className="text-muted-foreground lg:pt-6">{a.stage === 'thinking' ? 'Waiting for the agent to pick an order…' : 'The order the agent wants, and the verdict on it, show here.'}</p> : (
             <>
@@ -160,9 +163,9 @@ function Inbox({ trader: a, canTrade, cvOf }: { trader: AgentTrader; canTrade: b
                   <span><Prose>{`The agent wants to ${p.side} ${p.size_contracts} contracts of ${optionLabel(p.symbol)}${cv ? ` (${coin(p.size_contracts * cv)} ${p.symbol.includes('BTC') ? 'BTC' : 'ETH'})` : ''}`}</Prose></span><SourceTag source={p.source} /></p>
                 <p className="mt-0.5 line-clamp-2 break-words text-muted-foreground" title={p.rationale}>“{p.rationale}”</p>
               </div>
-              {a.verdict ? (
+              {a.verdict && card ? (
                 <div className={cn('flex items-center gap-3 rounded-md border px-3 py-2', { ALLOW: 'border-pass/40 bg-pass/10', RESIZE: 'border-resize/40 bg-resize/10', BLOCK: 'border-block/40 bg-block/10' }[a.verdict.decision])}>
-                  <DecisionBadge decision={a.verdict.decision} /><span className="font-medium"><Prose>{agentOutcome(a.verdict)}</Prose></span>
+                  <DecisionBadge decision={a.verdict.decision} /><span><span className="font-medium"><Prose>{resultLine(a.verdict, card)}</Prose></span> <span className="text-xs whitespace-nowrap text-muted-foreground"><Prose>{decidingRule(a.verdict, card.max_order_coin)}</Prose></span></span>
                 </div>
               ) : !idle && <p className="text-muted-foreground">Checking it against your mandate…</p>}
             </>
@@ -193,7 +196,7 @@ const Stat = ({ label, note, className, children }: { label: string; note: strin
   </div>
 )
 
-function Impact({ version, usdInr }: { version: number; usdInr: number }) {
+function Impact({ version, usdInr, onImpact }: { version: number; usdInr: number; onImpact: Props['onImpact'] }) {
   const [proj, setProj] = useState<Projection>({ agent_traders: 1000, orders_per_trader_day: 20, fee_pct: 0.05 })
   const [value, setValue] = useState<Value | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -202,7 +205,7 @@ function Impact({ version, usdInr }: { version: number; usdInr: number }) {
     let live = true
     const t = setTimeout(() => {
       const q = new URLSearchParams({ agent_traders: String(Math.round(proj.agent_traders)), orders_per_trader_day: String(proj.orders_per_trader_day), fee_pct: String(proj.fee_pct) })
-      api<Value>(`/api/value?${q}`).then((v) => { if (live) { setValue(v); setError(null) } }).catch((e) => live && setError((e as Error).message))
+      api<Value>(`/api/value?${q}`).then((v) => { if (live) { setValue(v); setError(null); onImpact({ value: v, feePct: proj.fee_pct, feeInr: v.volume_kept_usd * (proj.fee_pct / 100) * usdInr }) } }).catch((e) => live && setError((e as Error).message))
     }, value ? 250 : 0)
     return () => { live = false; clearTimeout(t) }
   }, [proj, version, attempt]) // eslint-disable-line react-hooks/exhaustive-deps

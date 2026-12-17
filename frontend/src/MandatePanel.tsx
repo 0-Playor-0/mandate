@@ -8,12 +8,12 @@ import { cn } from '@/lib/utils'
 import { coin, inr } from './api'
 import { BudgetMeters } from './BudgetMeters'
 import { price } from './Chrome'
-import { decidingRule } from './CheckStrip'
 import { FlowPath } from './FlowPath'
 import { HoldButton } from './HoldButton'
 import type { OrderRisk } from './preview'
 import type { Approved, Card, CheckResponse, Draft, PositionRow, Snapshot } from './types'
 import { ErrorNote, Field, Prose, SourceTag, SymbolSelect, type ChainState } from './ui'
+import { decidingRule } from './verdict'
 
 export type PositionStatus = { kind: 'saving' | 'saved' | 'invalid' | 'error'; text: string }
 export type Busy = 'draft' | 'answer' | 'approve' | null
@@ -58,8 +58,8 @@ export function CreateMandate(p: FormProps) {
         {p.onCancel ? <Button variant="ghost" size="sm" onClick={p.onCancel}>Cancel</Button>
           : <span className="text-muted-foreground">Your trading rules, enforced on every order your agent sends.</span>}
       </PanelHead>
-      <div className="scroll-thin min-h-0 flex-1 scroll-pb-16 overflow-y-auto p-4">
-        <div className={cn('mx-auto max-w-4xl rounded-md border bg-card', p.demoing && 'mb-12')}>
+      <div className="scroll-thin min-h-0 flex-1 scroll-pb-32 overflow-y-auto p-4">
+        <div className={cn('mx-auto max-w-4xl rounded-md border bg-card', p.demoing && 'mb-28')}>
           <ol className="grid grid-cols-3 border-b">
             {STEPS.map(([n, title]) => {
               const done = n < p.step, on = n === p.step
@@ -77,7 +77,7 @@ export function CreateMandate(p: FormProps) {
               )
             })}
           </ol>
-          <div className="flex flex-col gap-4 p-4">
+          <div className="flex flex-col gap-4 p-4" data-demo={p.step === 1 ? undefined : 'draft-result'}>
             {p.step === 1 && <PositionAndTask {...p} />}
             {p.step === 2 && p.draft?.clarifying_question && <Question {...p} draft={p.draft} />}
             {p.step === 3 && p.draft?.card && p.edit && <RulesAndSign {...p} draft={p.draft} card={p.draft.card} edit={p.edit} />}
@@ -94,7 +94,7 @@ function PositionAndTask(p: FormProps) {
   const bad = p.status.kind === 'invalid' || p.status.kind === 'error'
   return (
     <>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2" data-demo="position">
         <div className="flex items-baseline justify-between gap-3">
           <h3 className="font-medium">Your position <span className="font-normal text-muted-foreground">(simulated)</span></h3>
           {!bad && <span className="text-xs text-muted-foreground" role="status">{p.status.text}</span>}
@@ -228,7 +228,7 @@ export function SignedMandate({ approved, usedCoin, last, pending, rows, specs, 
           </div>
           <div className="flex flex-col justify-between gap-3 rounded-md border bg-card px-4 py-3">
             <BudgetMeters approved={approved} usedCoin={usedCoin} last={last?.result ?? null} pending={pending} compact />
-            <p className="text-xs text-muted-foreground">Card hash (sha256) <span className="num block text-[11px] break-all text-foreground">{approved.hash}</span></p>
+            <p className="text-xs text-muted-foreground" data-demo="hash">Card hash (sha256) <span className="num block text-[11px] lg:max-[85rem]:text-[10px] break-all text-foreground">{approved.hash}</span></p>
           </div>
         </div>
         {/* On short screens the demo caption needs this row's space. */}

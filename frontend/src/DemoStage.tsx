@@ -1,30 +1,24 @@
-// Autoplay demo that a room can follow: a visible cursor moves to each control, an orange ring marks it, and only
-// then is the real control clicked. Knows nothing about the page: mark any element with data-demo="some-id", write
-// a script of `say`, `click` and `hold` steps, and render <DemoStage view={demo.view} captionAbove="id" />. Any real click or key stops it.
-import { Play } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+// Guided tour: a visible cursor moves to each real control, an orange ring marks it, and the real control is clicked.
+// The tour then waits on a card until the visitor presses Next. Knows nothing about the page: mark elements with
+// data-demo="some-id" and pass steps that click and then describe what came back. Only Exit or Esc ends it.
+import { ArrowLeft, ArrowRight, Play } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { istClock } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { Prose } from './ui'
+import type { Narration } from './narration'
+import { Prose, SourceTag } from './ui'
 
 const MOVE_MS = 600
 const DWELL_MS = 1000 // the ring sits on the control this long before the click
 const PRESS_MS = 350
 const HOLD_MS = 1200
+const SKIPPED: Narration = { title: 'Skipped', happened: 'You skipped this step, so there is no result to show.', matters: 'Press Next to carry on.' }
 
 class Stopped extends Error {}
 
-export interface DemoView {
-  caption: string
-  step: number // 0 before the first step
-  total: number
-  target: string | null // data-demo id the cursor is on
-  pressing: boolean
-}
-
-export interface DemoTools {
-  /** Caption for a numbered step; without a number the step stays the same. */
-  say: (caption: string, step?: number) => void
+export interface TourTools {
+  say: (caption: string) => void
   pause: (ms: number) => Promise<void>
   /** Waits for the page to reach a state; rejects after `ms`. */
   until: (ready: () => boolean, ms?: number) => Promise<void>
@@ -32,47 +26,58 @@ export interface DemoTools {
   click: (id: string) => Promise<void>
   /** Same, for a press-and-hold button. */
   hold: (id: string) => Promise<void>
-  /** Ends the demo quietly, for errors the page already shows. */
-  stop: () => never
+}
+
+export interface TourStep {
+  caption: string // shown while the cursor works
+  /** Does the step for real, then describes the actual result. Throwing shows the error with Retry and Skip. */
+  run: (t: TourTools) => Promise<Narration>
+}
+
+interface View {
+  at: number // step on show, from 0
+  phase: 'acting' | 'card' | 'error'
+  caption: string
+  error: string
+  target: string | null
+  pressing: boolean
 }
 
 const find = (id: string) => document.querySelector<HTMLElement>(`[data-demo="${id}"]`)
 const usable = (id: string) => !!find(id)?.getClientRects().length && !find(id)!.matches(':disabled')
 
-export function useDemo(onError: (message: string) => void) {
-  const [view, setView] = useState<DemoView | null>(null)
-  const run = useRef(0) // id of the current run; 0 means none
+export function useTour(steps: TourStep[], onFinish: () => void) {
+  const [view, setView] = useState<View | null>(null)
+  const [cards, setCards] = useState<Narration[]>([])
+  const run = useRef(0) // id of the current action; changing it stops the one in flight
+  const latest = useRef(steps)
+  useEffect(() => { latest.current = steps })
 
-  const stop = useCallback(() => {
+  const exit = useCallback(() => {
     run.current = 0
     setView(null)
+    setCards([])
   }, [])
-
-  const running = view !== null
+  const active = view !== null
   useEffect(() => {
-    if (!running) return
-    // The script's own presses are synthetic, so only a person's input stops it.
-    const onPointer = (e: PointerEvent) => { if (e.isTrusted) stop() }
-    const onKey = (e: KeyboardEvent) => { if (e.isTrusted && !e.repeat) stop() }
-    window.addEventListener('pointerdown', onPointer, true)
-    window.addEventListener('keydown', onKey, true)
-    return () => {
-      window.removeEventListener('pointerdown', onPointer, true)
-      window.removeEventListener('keydown', onKey, true)
+    if (!active) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('[role=dialog]')) exit() // an open dialog takes Esc first
     }
-  }, [running, stop])
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [active, exit])
   useEffect(() => () => { run.current = 0 }, [])
 
-  async function start(total: number, script: (d: DemoTools) => Promise<void>) {
-    if (run.current) return
-    const id = (run.current = Date.now())
+  async function play(at: number) {
+    const id = (run.current = Date.now() + Math.random())
     const check = () => { if (run.current !== id) throw new Stopped() }
-    const patch = (p: Partial<DemoView>) => { check(); setView((v) => v && { ...v, ...p }) }
+    const patch = (p: Partial<View>) => { check(); setView((v) => v && { ...v, ...p }) }
     const pause = async (ms: number) => {
       await new Promise((r) => setTimeout(r, ms))
       check()
     }
-    const until = async (ready: () => boolean, ms = 20_000) => {
+    const until = async (ready: () => boolean, ms = 15_000) => {
       const end = Date.now() + ms
       await pause(60) // let the last state change render first
       while (!ready()) {
@@ -91,10 +96,11 @@ export function useDemo(onError: (message: string) => void) {
       await press(find(target)!)
       patch({ target: null, pressing: false })
     }
-    setView({ caption: 'Starting…', step: 0, total, target: null, pressing: false })
+    setView({ at, phase: 'acting', caption: latest.current[at].caption, error: '', target: null, pressing: false })
     try {
-      await script({
-        say: (caption, step) => patch(step === undefined ? { caption } : { caption, step }),
+      await pause(60)
+      const card = await latest.current[at].run({
+        say: (caption) => patch({ caption }),
         pause,
         until,
         click: (t) => act(t, async (el) => { el.click(); await pause(PRESS_MS) }),
@@ -103,77 +109,130 @@ export function useDemo(onError: (message: string) => void) {
           fire('pointerdown')
           try { await pause(HOLD_MS) } finally { fire('pointerup') }
         }),
-        stop: () => { throw new Stopped() },
       })
+      check()
+      setCards((c) => [...c.slice(0, at), card])
+      patch({ phase: 'card', target: card.look ?? null })
     } catch (e) {
-      if (!(e instanceof Stopped)) onError((e as Error).message)
-    } finally {
-      if (run.current === id) stop()
+      if (!(e instanceof Stopped) && run.current === id) patch({ phase: 'error', error: (e as Error).message, target: null, pressing: false })
     }
   }
 
-  return { view, running, start }
+  /** Back and forth over finished steps only re-shows their cards; nothing is redone or undone. */
+  function show(at: number) {
+    run.current = 0
+    setView((v) => v && { ...v, at, phase: 'card', target: at === cards.length - 1 ? cards[at].look ?? null : null })
+  }
+  function next() {
+    if (!view) return
+    const at = view.at + 1
+    if (at < cards.length) show(at)
+    else if (at < steps.length) play(at)
+    else { exit(); onFinish() }
+  }
+
+  return {
+    view, active, total: steps.length, card: view && cards[view.at], exit, next,
+    start: () => { setCards([]); play(0) },
+    back: () => { if (view && view.at > 0) show(view.at - 1) },
+    retry: () => { if (view) play(view.at) },
+    skip: () => {
+      if (!view) return
+      const done = [...cards.slice(0, view.at), SKIPPED]
+      setCards(done)
+      if (view.at + 1 < steps.length) play(view.at + 1)
+      else { exit(); onFinish() }
+    },
+    /** Replaces the newest card, for a result the visitor produced while it was on show. */
+    update: (at: number, card: Narration) => { if (cards.length === at + 1) setCards([...cards.slice(0, at), card]) },
+  }
 }
 
-/** The cursor, the ring and the caption bar. Never takes clicks. */
-export function DemoStage({ view, captionAbove }: { view: DemoView | null; captionAbove: string }) {
-  return view && <Stage view={view} captionAbove={captionAbove} />
+export type Tour = ReturnType<typeof useTour>
+
+/** The cursor, the ring, and the card. The card floats just above the element marked data-demo={above}; only it takes clicks. */
+export function DemoStage({ tour, above, extra }: { tour: Tour; above: string; extra?: ReactNode }) {
+  return tour.view && <Stage tour={tour} view={tour.view} above={above} extra={extra} />
 }
 
-/** The caption floats just above the element marked data-demo={captionAbove}, centred on it; at the top if that is off screen. */
-function Stage({ view: { caption, step, total, target, pressing }, captionAbove }: { view: DemoView; captionAbove: string }) {
+function Stage({ tour, view: { at, phase, caption, error, target, pressing }, above, extra }: { tour: Tour; view: View; above: string; extra?: ReactNode }) {
   const cursor = useRef<HTMLDivElement>(null)
   const ring = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
-  // Follow the element itself: the page can reflow while the cursor is on it.
+  const nextButton = useRef<HTMLButtonElement>(null)
+  // Follow the elements themselves: the page can reflow under the cursor.
   useEffect(() => {
     let frame = 0
     const follow = () => {
-      const a = find(captionAbove)?.getBoundingClientRect()
+      const a = find(above)?.getBoundingClientRect()
       if (a && bar.current) {
-        const top = a.top - bar.current.offsetHeight - 10
+        const top = a.top - bar.current.offsetHeight - 8
         const seen = top > 0 && a.top <= window.innerHeight
         Object.assign(bar.current.style, { left: `${a.left}px`, width: `${a.width}px`, top: `${seen ? top : 8}px` })
       }
       const r = target && find(target)?.getBoundingClientRect()
-      if (r && cursor.current && ring.current) {
-        cursor.current.style.transform = `translate(${r.left + r.width * 0.6}px, ${r.top + r.height * 0.6}px)`
-        Object.assign(ring.current.style, { left: `${r.left - 5}px`, top: `${r.top - 5}px`, width: `${r.width + 10}px`, height: `${r.height + 10}px` })
+      if (ring.current) ring.current.style.visibility = r && r.width ? 'visible' : 'hidden'
+      if (r && r.width && cursor.current && ring.current) {
+        if (phase === 'acting') cursor.current.style.transform = `translate(${r.left + r.width * 0.6}px, ${r.top + r.height * 0.6}px)`
+        Object.assign(ring.current.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` })
       }
       frame = requestAnimationFrame(follow)
     }
     follow()
     return () => cancelAnimationFrame(frame)
-  }, [target, captionAbove])
+  }, [target, above, phase])
+  useEffect(() => { if (phase === 'card') nextButton.current?.focus({ preventScroll: true }) }, [phase, at])
 
+  const card = tour.card
+  const exit = <Button variant="ghost" size="xs" onClick={tour.exit} title="End the tour (Esc)">Exit</Button>
   return (
-    <div className="pointer-events-none fixed inset-0 z-[100]">
-      <div ref={ring} aria-hidden="true" className={cn('absolute rounded-lg border-2 border-[#ef8f49] bg-[#ef8f49]/10 transition-opacity delay-300 duration-300', !target && 'opacity-0 delay-0')}>
+    <div className="pointer-events-none fixed inset-0 z-40">
+      <div ref={ring} aria-hidden="true" className={cn('absolute rounded-lg border-2 border-[#ef8f49] transition-opacity duration-300', !target && 'opacity-0', phase === 'acting' && 'bg-[#ef8f49]/10 delay-300')}>
         {pressing && <span className="absolute -inset-0.5 animate-ping rounded-lg border-2 border-[#ef8f49] motion-reduce:animate-none" />}
       </div>
-      <div ref={cursor} aria-hidden="true" className="absolute top-0 left-0 transition-transform ease-in-out motion-reduce:transition-none"
+      <div ref={cursor} aria-hidden="true" className={cn('absolute top-0 left-0 transition-[transform,opacity] ease-in-out motion-reduce:transition-none', phase !== 'acting' && 'opacity-0')}
            style={{ transform: 'translate(50vw, 50vh)', transitionDuration: `${MOVE_MS}ms` }}>
         <svg viewBox="0 0 24 24" className={cn('size-8 drop-shadow-[0_2px_4px_#000] transition-transform duration-150', pressing && 'scale-80')}>
           <path d="M3 2l7.5 19 2.6-7.4L20.5 11z" fill="#fff" stroke="#18191e" strokeWidth="1.5" strokeLinejoin="round" />
         </svg>
       </div>
-      <div ref={bar} role="status" className="absolute flex justify-center px-4">
-        <p className="rounded-md border border-[#ef8f49] bg-background px-4 py-1.5 text-center text-base shadow-[0_4px_20px_#000]">
-          {step > 0 && <><span className="font-semibold text-[#ef8f49]">Step {step}/{total}</span> <span className="text-muted-foreground">·</span> </>}
-          <span className="font-medium"><Prose>{caption}</Prose></span>
-          <span className="ml-3 text-xs whitespace-nowrap text-muted-foreground">Click or press any key to stop</span>
-        </p>
+      <div ref={bar} className="absolute flex justify-center px-4">
+        <section aria-label="Guided tour" aria-live="polite" className={cn('pointer-events-auto rounded-md border border-[#ef8f49] bg-background px-3.5 py-2 shadow-[0_4px_20px_#000]', phase !== 'acting' && 'w-full')}>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span className="font-semibold whitespace-nowrap text-[#ef8f49]">Step {at + 1}/{tour.total}</span>
+            <h2 className="text-[15px] font-semibold"><Prose>{phase === 'card' && card ? card.title : phase === 'error' ? 'This step failed' : caption}</Prose></h2>
+            {phase === 'card' && card?.source && <SourceTag source={card.source} />}
+            {phase === 'card' && card?.time && <span className="text-xs text-muted-foreground"><Prose>{`${istClock(card.time)} IST`}</Prose></span>}
+            <div className="ml-auto flex items-center gap-1.5">
+              {phase === 'card' && <>
+                {extra}
+                <Button variant="ghost" size="xs" disabled={at === 0} onClick={tour.back}><ArrowLeft aria-hidden="true" /> Back</Button>
+                <Button ref={nextButton} size="xs" className="px-3" onClick={tour.next}>{at + 1 === tour.total ? 'Finish' : 'Next'} <ArrowRight aria-hidden="true" /></Button>
+              </>}
+              {phase === 'error' && <>
+                <Button size="xs" onClick={tour.retry}>Retry</Button>
+                <Button variant="secondary" size="xs" onClick={tour.skip}>Skip step</Button>
+              </>}
+              {exit}
+            </div>
+          </div>
+          {phase === 'error' && <p role="alert" className="mt-1 text-block">{error}</p>}
+          {phase === 'card' && card && (
+            <dl className="mt-1 grid gap-x-6 gap-y-1 leading-snug sm:grid-cols-2">
+              <div><dt className="sr-only sm:not-sr-only sm:text-[11px] sm:text-muted-foreground">What happened</dt><dd><Prose>{card.happened}</Prose></dd></div>
+              <div><dt className="sr-only sm:not-sr-only sm:text-[11px] sm:text-muted-foreground">Why it matters</dt><dd><Prose>{card.matters}</Prose></dd></div>
+            </dl>
+          )}
+        </section>
       </div>
     </div>
   )
 }
 
-export interface DemoLaunch { start: () => void; disabled: boolean }
-
-export function DemoButton({ demo, className }: { demo: DemoLaunch; className?: string }) {
+export function TourButton({ onStart, disabled }: { onStart: () => void; disabled: boolean }) {
   return (
-    <Button type="button" variant="outline" size="sm" className={className} disabled={demo.disabled} onClick={demo.start}>
-      <Play aria-hidden="true" className="fill-current text-brand" /> Run the demo
+    <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onStart}>
+      <Play aria-hidden="true" className="fill-current text-brand" /> Guided tour
     </Button>
   )
 }
