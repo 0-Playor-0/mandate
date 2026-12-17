@@ -1,9 +1,10 @@
 // Second tab: what Mandate is worth to Delta, from this session's ledger.
 import { useEffect, useState, type ReactNode } from 'react'
 import CountUp from '@/components/react-bits/CountUp'
+import { usd } from '@/lib/format'
 import { api } from './api'
 import type { Projection, Value } from './types'
-import { Empty, ErrorNote, Loading, Panel } from './ui'
+import { Empty, ErrorNote, Loading, Panel, Prose } from './ui'
 
 function NumInput({ label, value, onChange, note }: { label: string; value: number; onChange: (n: number) => void; note: string }) {
   const [text, setText] = useState(String(value))
@@ -30,12 +31,12 @@ function Stat({ label, note, className, children }: { label: string; note?: stri
   )
 }
 
-export const Count = ({ to, prefix, suffix, indian }: { to: number; prefix?: string; suffix?: string; indian?: boolean }) => (
-  <CountUp to={to} duration={0.8} separator="," prefix={prefix} suffix={suffix} grouping={indian ? 'indian' : 'thousands'} />
+export const Count = ({ to, decimals, prefix, suffix, indian }: { to: number; decimals?: number; prefix?: string; suffix?: string; indian?: boolean }) => (
+  <CountUp to={to} decimals={decimals} duration={0.8} separator="," prefix={prefix} suffix={suffix} grouping={indian ? 'indian' : 'thousands'} />
 )
 const Usd = ({ x }: { x: number }) => <Count to={Math.round(x)} prefix="$" />
 
-export default function OpsView({ version, ready, onValue }: { version: number; ready: boolean; onValue: (v: Value) => void }) {
+export default function OpsView({ version, ready, usdInr, onValue }: { version: number; ready: boolean; usdInr: number; onValue: (v: Value) => void }) {
   const [proj, setProj] = useState<Projection>({ agent_traders: 1000, orders_per_trader_day: 20, fee_pct: 0.05 })
   const [value, setValue] = useState<Value | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -82,6 +83,15 @@ export default function OpsView({ version, ready, onValue }: { version: number; 
               <Stat label="Marked as filled"><Count to={value.fills} /></Stat>
             </div>
           )}
+        {value && !empty && (
+          <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t px-3.75 py-3">
+            <span className="font-medium">Fees Delta keeps from resized orders:</span>
+            <span className="num text-2xl font-semibold text-brand-2"><Count to={value.volume_kept_usd * (proj.fee_pct / 100) * usdInr} decimals={2} prefix="₹" indian /></span>
+            <span className="text-xs text-muted-foreground">
+              <Prose>{`= ${usd(value.volume_kept_usd)} volume kept × ${proj.fee_pct}% taker fee (assumed) × ₹${usdInr} per $ (assumed)`}</Prose>
+            </span>
+          </p>
+        )}
       </Panel>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">

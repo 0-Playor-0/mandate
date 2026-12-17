@@ -376,7 +376,7 @@ export default function App() {
       </TabsContent>
 
       <TabsContent forceMount value="ops" className="scroll-thin min-h-0 overflow-y-auto data-[state=inactive]:hidden">
-        <OpsView version={logVersion} ready={ready} onValue={setValue} />
+        <OpsView version={logVersion} ready={ready} usdInr={scenario.usd_inr} onValue={setValue} />
       </TabsContent>
       <TabsContent forceMount value="inside-delta" className="min-h-0 data-[state=inactive]:hidden">
         <DeltaConcept key={epoch} order={orderContext} last={last} log={log} onEditMandate={editMandate} />
