@@ -47,14 +47,15 @@ task → draft → sign → agent sends an order → check → pass / resize / b
 
 The limits on a card: an expiry time, allowed coins, hedge-only (can shrink exposure, never grow or flip it), a total size cap across all orders, and a loss budget.
 
-## The maths in one minute
+## How it decides (standard methods)
 
-- **Loss** = the worse of a 10% price move up or down, in rupees. Perps move one-for-one with price. Options use delta and gamma, capped so they can't move more than ETH itself.
-- **Pass** if every limit holds at the size asked.
-- **Resize** if a smaller size would pass: Mandate takes the largest one that fits the size cap, the hedge-only rule and the loss budget.
-- **Block** if the card has expired or the coin isn't allowed, if no size fits, or if the order leaves short calls uncovered (those have no loss ceiling, so no size is safe).
-
-Example from the demo: you hold 0.7 ETH. The agent asks to short 1 ETH, which is over the 0.35 cap and would flip you short, so it's resized to 0.35 ETH. Then it asks to sell 5 ETH of calls. Only 0.7 ETH covers them, so it's blocked.
+- **Loss: stress testing.** The price is moved 10% up and down and the worse result is taken, in rupees. It's the same price-scan idea SPAN margining uses.
+- **Options: delta-gamma approximation** (a second-order Taylor expansion): change ≈ Δ·move + ½·Γ·move², bounded by no-arbitrage limits so an option never moves more than ETH itself.
+- **Hedge-only: delta-adjusted exposure.** Each option counts as quantity × delta. Net delta may shrink but never grow or change sign.
+- **Loss budget:** stressed loss after the order − stressed loss at signing ≤ budget.
+- **Resize: binary search.** The size cap and hedge rule only get stricter as size grows, and added loss is convex in size, so bisection (with a ternary search for the loss minimum) finds the largest size that passes everything.
+- **Block: naked-call rule.** Short calls beyond the ETH held have unlimited upside risk, so they're never resized. Expired cards, disallowed coins, or no passing size also block.
+- **Exits:** a reduce-only order that closes what you hold always passes, even after expiry.
 
 ## What's real in the demo
 
