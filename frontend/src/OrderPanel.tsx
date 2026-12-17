@@ -4,48 +4,31 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
-import { useNow } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
-import { api, coin, inr, signed } from './api'
-import { previewForm, type Preview } from './preview'
-import type { Approved, CheckResponse, CheckResult, OrderForm, PositionRow, RiskState, Scenario, Snapshot } from './types'
-import { DecisionBadge, Empty, ErrorNote, Field, Prose, SourceTag, StepHeading, SymbolSelect, type ChainState } from './ui'
+import { coin, inr, signed } from './api'
+import type { Preview } from './preview'
+import type { Approved, CheckResponse, CheckResult, OrderForm, RiskState } from './types'
+import { DecisionBadge, Empty, ErrorNote, Field, Prose, StepHeading, SymbolSelect, type ChainState } from './ui'
+import { EMPTY_ORDER, useOrder, type OrderContext, type OrderState } from './useOrder'
 
-interface Props {
+interface Props extends OrderContext {
   chain: ChainState
   onRetryChain: () => void
-  specs: Record<string, Snapshot>
-  specErrors: Record<string, string>
-  ensureSpec: (symbol: string) => void
-  rows: PositionRow[]
   approved: Approved
-  usedCoin: number
   last: CheckResponse | null
-  scenario: Scenario
-  onChecked: (r: CheckResponse) => void
   onFill: (seq: number) => Promise<void>
 }
 
-const EMPTY: OrderForm = { symbol: 'ETHUSD', side: 'sell', size: '', order_type: 'market_order', limit_price: '', reduce_only: false }
 const HOUR = 3600_000
 
 export default function OrderPanel(p: Props) {
-  const now = useNow()
-  const [form, setForm] = useState<OrderForm>(EMPTY)
-  const [decidedKey, setDecidedKey] = useState<string | null>(null) // inputs the last decision was made on
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const order = useOrder(p)
+  const { form, set, preview, decided, busy, canSubmit, submit, now } = order
   const chain = p.chain.chain
 
   const cvOf = (symbol: string): number | undefined =>
     p.specs[symbol]?.contract_value ??
     chain?.expiries.flatMap((e) => e.options).find((o) => o.symbol === symbol)?.contract_value
-
-  const set = (patch: Partial<OrderForm>) => {
-    if (patch.symbol) p.ensureSpec(patch.symbol)
-    setError(null)
-    setForm((f) => ({ ...f, ...patch }))
-  }
 
   // Quick-fills only pre-fill the form; anything can be edited before submitting.
   const perpCv = cvOf('ETHUSD')
@@ -69,37 +52,6 @@ export default function OrderPanel(p: Props) {
     },
   ]
 
-  const key = JSON.stringify([form, p.scenario, p.approved.hash])
-  const decided = p.last && decidedKey === key ? p.last.result : null
-  const preview = previewForm(form, p.rows, p.approved, p.usedCoin, p.specs, p.scenario, now)
-  const needed = [form.symbol, ...p.rows.map((r) => r.symbol)]
-  const specError = preview.status === 'loading' ? needed.find((s) => !p.specs[s] && p.specErrors[s]) : undefined
-  const canSubmit = !busy && preview.status !== 'idle' && preview.status !== 'invalid'
-
-  async function submit() {
-    setBusy(true)
-    setError(null)
-    try {
-      const order = {
-        symbol: form.symbol, side: form.side, size: form.size.trim(), order_type: form.order_type,
-        limit_price: form.order_type === 'limit_order' ? form.limit_price.trim() || null : null,
-        reduce_only: form.reduce_only,
-      }
-      const r = await api<CheckResponse>('/api/order/check', 'POST', { order, scenario: p.scenario })
-      setDecidedKey(key)
-      p.onChecked(r)
-      toast(
-        <span className="flex items-center gap-2"><DecisionBadge decision={r.result.decision} /> <SourceTag source={r.explanation.source} /></span>,
-        { description: <Prose>{r.explanation.text}</Prose>, duration: 12_000 },
-      )
-    } catch (e) {
-      setDecidedKey(null) // don't leave an older decision next to the error
-      setError((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const cv = cvOf(form.symbol)
   const sizeN = Number(form.size)
   const und = p.specs[form.symbol]?.underlying ?? 'coin'
@@ -111,7 +63,7 @@ export default function OrderPanel(p: Props) {
 
         <div className="flex flex-wrap gap-2" role="group" aria-label="Fill the form with an example order">
           {quick.map((q) => (
-            <Button key={q.label} variant="outline" size="sm" disabled={!q.ok} onClick={() => set({ ...EMPTY, ...q.fill() })}>
+            <Button key={q.label} variant="outline" size="sm" disabled={!q.ok} onClick={() => set({ ...EMPTY_ORDER, ...q.fill() })}>
               <span><Prose>{q.label}</Prose></span>
             </Button>
           ))}
@@ -119,7 +71,7 @@ export default function OrderPanel(p: Props) {
 
         {p.chain.status === 'error' && <ErrorNote onRetry={p.onRetryChain}>Options did not load. Perpetuals still work.</ErrorNote>}
 
-        <form className="grid grid-cols-2 gap-3 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); if (canSubmit) submit() }}>
+        <form className="grid grid-cols-2 gap-3 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); submit() }}>
           <Field label="Symbol" className="col-span-2"><SymbolSelect value={form.symbol} onChange={(s) => set({ symbol: s })} chain={p.chain} /></Field>
           <Field label="Side">
             <select className="control" value={form.side} onChange={(e) => set({ side: e.target.value as 'buy' | 'sell' })}>
@@ -128,8 +80,7 @@ export default function OrderPanel(p: Props) {
             </select>
           </Field>
           <Field label="Size (contracts)">
-            <input className="control num" inputMode="numeric" value={form.size} placeholder="35" aria-invalid={preview.status === 'invalid'}
-                   aria-describedby="live-check" onChange={(e) => set({ size: e.target.value })} />
+            <input className="control num" inputMode="numeric" value={form.size} placeholder="35" aria-invalid={preview.status === 'invalid'} onChange={(e) => set({ size: e.target.value })} />
           </Field>
           <Field label="Type">
             <select className="control" value={form.order_type} onChange={(e) => set({ order_type: e.target.value as OrderForm['order_type'] })}>
@@ -152,9 +103,7 @@ export default function OrderPanel(p: Props) {
           <Button type="submit" size="lg" className="col-span-full" disabled={!canSubmit}>{busy ? 'Checking with the engine…' : 'Submit order'}</Button>
         </form>
 
-        {error ? <ErrorNote onRetry={submit}>{error}</ErrorNote>
-          : specError ? <ErrorNote onRetry={() => p.ensureSpec(specError)}>No live price for {specError}: {p.specErrors[specError]}</ErrorNote>
-          : <CheckStrip preview={preview} decided={decided} busy={busy} onAccept={submit} />}
+        <OrderCheck order={order} />
 
         <BudgetMeters approved={p.approved} usedCoin={p.usedCoin} last={p.last?.result ?? null} />
       </div>
@@ -183,13 +132,20 @@ function blockReason(r: CheckResult): string {
   return rule ? `${rule.id} · ${rule.detail}` : 'Blocked'
 }
 
+/** What sits under a submit button: an error, or the check strip. */
+export function OrderCheck({ order: o }: { order: OrderState }) {
+  if (o.error) return <ErrorNote onRetry={o.submit}>{o.error}</ErrorNote>
+  if (o.priceError) return <ErrorNote onRetry={o.priceError.retry}>No live price for {o.priceError.symbol}: {o.priceError.message}</ErrorNote>
+  return <CheckStrip preview={o.preview} decided={o.decided} busy={o.busy} onAccept={o.submit} />
+}
+
 /** Live preview while editing; the engine's answer once the same order has been submitted. */
 function CheckStrip({ preview, decided, busy, onAccept }: { preview: Preview; decided: CheckResult | null; busy: boolean; onAccept: () => void }) {
-  const base = 'flex min-h-15 items-center justify-between gap-3 rounded-lg border px-3 py-2'
+  const base = 'flex min-h-15 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border px-3 py-2'
   if (decided) {
     const d = decided.decision
     return (
-      <div id="live-check" role="status" className={cn(base, STRIP[d === 'ALLOW' ? 'PASS' : d])}>
+      <div role="status" className={cn(base, STRIP[d === 'ALLOW' ? 'PASS' : d])}>
         <div className="flex min-w-0 items-center gap-3">
           <DecisionBadge decision={d} />
           <span className="min-w-0">
@@ -208,14 +164,14 @@ function CheckStrip({ preview, decided, busy, onAccept }: { preview: Preview; de
   }
   if (preview.status === 'idle' || preview.status === 'loading' || preview.status === 'invalid') {
     return (
-      <div id="live-check" role="status" className={cn(base, 'border-dashed border-input text-muted-foreground')}>
+      <div role="status" className={cn(base, 'border-dashed border-input text-muted-foreground')}>
         <span><Prose>{preview.message}</Prose></span>
       </div>
     )
   }
   return (
-    <div id="live-check" role="status" className={cn(base, STRIP[preview.status])}>
-      <div className="flex min-w-0 items-center gap-3">
+    <div role="status" className={cn(base, STRIP[preview.status])}>
+      <div className="flex min-w-0 flex-1 basis-72 items-center gap-3">
         <DecisionBadge decision={preview.status === 'PASS' ? 'ALLOW' : preview.status} />
         <span className="min-w-0">
           <span className="block font-medium">
@@ -225,7 +181,7 @@ function CheckStrip({ preview, decided, busy, onAccept }: { preview: Preview; de
         </span>
       </div>
       {preview.status === 'RESIZE' && (
-        <Button size="sm" className="shrink-0 bg-resize text-background hover:bg-resize/90" disabled={busy} onClick={onAccept}>
+        <Button size="sm" className="grow bg-resize text-background hover:bg-resize/90" disabled={busy} onClick={onAccept}>
           <span>Place <span className="num">{preview.final}</span> instead of <span className="num">{preview.asked}</span></span>
         </Button>
       )}
@@ -248,11 +204,11 @@ function Meter({ label, used, cap, usedText, capText, note }: { label: string; u
   )
 }
 
-function BudgetMeters({ approved: { card }, usedCoin, last }: { approved: Approved; usedCoin: number; last: CheckResult | null }) {
+export function BudgetMeters({ approved: { card }, usedCoin, last, compact }: { approved: Approved; usedCoin: number; last: CheckResult | null; compact?: boolean }) {
   const added = last?.added_loss_inr ?? 0
   const und = card.allowed_underlyings[0]
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <div className={cn('grid gap-4', compact ? 'grid-cols-1 gap-2.5' : 'sm:grid-cols-2')}>
       <Meter label="Loss budget used" used={added} cap={card.max_added_loss_inr} usedText={inr(Math.max(0, added))} capText={inr(card.max_added_loss_inr)}
              note={!last ? 'No orders yet' : added < -0.5 ? `Risk is ${inr(-added)} lower than at signing` : `Added loss after the last order, at ±${last.scenario.shock_pct}%`} />
       <Meter label="Size cap used" used={usedCoin} cap={card.max_order_coin} usedText={coin(usedCoin)} capText={`${coin(card.max_order_coin)} ${und}`}

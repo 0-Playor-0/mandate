@@ -16,7 +16,7 @@ export interface Card {
 }
 
 export interface Draft {
-  source: Source
+  source: Source | null // null: the trader is editing a signed card, so nobody drafted it
   clarifying_question: { question: string; options: { label: string; size_coin: number }[] } | null
   card: Card | null
   defaults_used?: string[]
@@ -51,6 +51,8 @@ export interface Snapshot {
   spot_price: number | null
   funding_note: string | null
   funding_rate: number | null
+  tick_size: number | null
+  quotes: { best_bid: number | null; best_ask: number | null }
   greeks: { delta: number | null; gamma: number | null } | null
 }
 

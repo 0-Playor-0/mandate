@@ -16,8 +16,28 @@
   --pass: #16c784;
   --resize: #f0b90b;
   --block: #ea3943;
+  --control-line: #374151;
+  color-scheme: dark;
+}
 
-  /* shadcn/ui names, mapped onto the tokens above */
+/* Delta's palette, sampled from reference screenshots. Only the "Inside Delta" route uses this class. */
+.delta-concept {
+  --bg: #18191e;
+  --panel: #27282f;
+  --line: #3a3c43;
+  --text: #e6e6e7;
+  --muted-text: #9ca0a1;
+  --brand: #ec752f;
+  --brand-2: #ef8f49;
+  --pass: #4ba57a;
+  --resize: #f0b90b;
+  --block: #e76660;
+  --control-line: #4c4d52;
+}
+
+/* shadcn/ui names, mapped onto the tokens above. Repeated on the concept class so they re-resolve there. */
+:root,
+.delta-concept {
   --radius: 0.625rem;
   --background: var(--bg);
   --foreground: var(--text);
@@ -35,9 +55,8 @@
   --accent-foreground: var(--text);
   --destructive: var(--block);
   --border: var(--line);
-  --input: #374151;
+  --input: var(--control-line);
   --ring: var(--brand);
-  color-scheme: dark;
 }
 
 @theme inline {

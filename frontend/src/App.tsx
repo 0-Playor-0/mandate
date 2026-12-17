@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { api } from './api'
+import DeltaConcept from './DeltaConcept'
 import { Header, type HealthState } from './Header'
 import Ledger, { type LogState } from './Ledger'
 import OpsView from './OpsView'
@@ -15,6 +16,11 @@ import type { ChainState } from './ui'
 
 const DEFAULT_ROWS: PositionRow[] = [{ symbol: 'ETHUSD', side: 'long', size_coin: '0.7', entry: '' }]
 const DEFAULT_TASK = 'Hedge my ETH a bit till morning'
+type Tab = 'trade' | 'ops' | 'inside-delta'
+const tabFromHash = (): Tab => {
+  const h = window.location.hash.slice(1)
+  return h === 'ops' || h === 'inside-delta' ? h : 'trade'
+}
 const PRICE_POLL_MS = 5000 // the backend caches tickers for 3 s
 const EMPTY_LOG: LogState = { status: 'ready', entries: [], chain_ok: true }
 
@@ -28,6 +34,7 @@ export default function App() {
   const [chain, setChain] = useState<ChainState>({ status: 'loading', chain: null })
   const [scenario, setScenario] = useState<Scenario>({ shock_pct: 10, usd_inr: 85 })
 
+  const [tab, setTab] = useState<Tab>(tabFromHash)
   const [step, setStep] = useState<Step>(1)
   const [text, setText] = useState(DEFAULT_TASK)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -132,6 +139,11 @@ export default function App() {
   }, [rows, ready, positionAttempt]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => rows.forEach((r) => ensureSpec(r.symbol)), [rows, ensureSpec])
+  useEffect(() => {
+    const onHash = () => setTab(tabFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
   useEffect(() => { center.current?.scrollTo({ top: 0 }) }, [step])
 
   const refreshLog = () =>
@@ -211,6 +223,25 @@ export default function App() {
   }
 
   const checks = log.entries.filter((e) => e.kind === 'check').length
+  const orderContext = { specs, specErrors, ensureSpec: watchOrderSymbol, rows, approved, usedCoin, scenario, onChecked }
+
+  function goTo(t: Tab) {
+    window.location.hash = t === 'trade' ? '' : t
+    setTab(t)
+  }
+
+  // A signed card can't change, so editing opens a copy of it at the review step; signing that replaces it.
+  function editMandate() {
+    goTo('trade')
+    setError(null)
+    if (draft) return setStep(draft.clarifying_question ? 2 : 3)
+    if (!approved || new Date(approved.card.expires_at).getTime() <= Date.now()) return setStep(1)
+    const card = { ...approved.card, approved_hash: undefined }
+    setDraft({ source: null, clarifying_question: null, card, holdings: {} })
+    setEdit({ size: String(card.max_order_coin), budget: String(card.max_added_loss_inr) })
+    setStep(3)
+  }
+
   const drafted = !!draft?.card || !!approved
   const asking = !!draft?.clarifying_question
   const steps: StepInfo[] = [
@@ -221,10 +252,10 @@ export default function App() {
   ]
 
   return (
-    <Tabs defaultValue="trade" className="flex min-h-dvh flex-col gap-0 lg:h-dvh lg:overflow-hidden">
+    <Tabs value={tab} onValueChange={(t) => goTo(t as Tab)} className="flex min-h-dvh flex-col gap-0 lg:h-dvh lg:overflow-hidden">
       <Header health={health} approved={approved} onReset={reset} resetting={resetting} />
 
-      {/* Both tabs stay mounted so switching never loses a half-typed order or edited assumptions. */}
+      {/* All tabs stay mounted so switching never loses a half-typed order or edited assumptions. */}
       <TabsContent forceMount value="trade" className="min-h-0 data-[state=inactive]:hidden">
         <main className="grid h-full gap-4 p-4 lg:grid-cols-[13.5rem_minmax(0,1fr)_19rem] xl:grid-cols-[15rem_minmax(0,1fr)_20rem] min-[100rem]:grid-cols-[17rem_minmax(0,1fr)_25rem]">
           <aside className="scroll-thin flex flex-col gap-5 rounded-xl border bg-card p-3 lg:min-h-0 lg:overflow-y-auto">
@@ -245,8 +276,7 @@ export default function App() {
               )}
               {approved && (
                 <div hidden={step !== 4}>
-                  <OrderPanel key={epoch} chain={chain} onRetryChain={loadChain} specs={specs} specErrors={specErrors} ensureSpec={watchOrderSymbol} rows={rows} approved={approved}
-                              usedCoin={usedCoin} last={last} scenario={scenario} onChecked={onChecked} onFill={markFilled} />
+                  <OrderPanel key={epoch} {...orderContext} approved={approved} chain={chain} onRetryChain={loadChain} last={last} onFill={markFilled} />
                 </div>
               )}
             </div>
@@ -259,8 +289,12 @@ export default function App() {
       <TabsContent forceMount value="ops" className="scroll-thin min-h-0 overflow-y-auto data-[state=inactive]:hidden">
         <OpsView version={logVersion} ready={ready} />
       </TabsContent>
+      <TabsContent forceMount value="inside-delta" className="min-h-0 data-[state=inactive]:hidden">
+        <DeltaConcept key={epoch} order={orderContext} last={last} log={log} onEditMandate={editMandate} />
+      </TabsContent>
+
       {/* Sized to sit inside the ledger column, clear of the order panel. */}
-      <Toaster position="bottom-right" closeButton offset={28} style={{ '--width': '18rem' } as React.CSSProperties} />
+      <Toaster className={tab === 'inside-delta' ? 'delta-concept' : undefined} position={tab === 'inside-delta' ? 'bottom-left' : 'bottom-right'} closeButton offset={28} style={{ '--width': '18rem' } as React.CSSProperties} />
     </Tabs>
   )
 }

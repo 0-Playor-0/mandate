@@ -107,7 +107,7 @@ export function QuestionStep({ draft, busy, error, onAnswer }: { draft: Draft; b
       <div className="rounded-xl border bg-background p-5">
         <div className="mb-4 flex items-start justify-between gap-3">
           <p className="text-base font-medium"><Prose>{q.question}</Prose></p>
-          <SourceTag source={draft.source} />
+          {draft.source && <SourceTag source={draft.source} />}
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
           {q.options.map((o) => (
@@ -140,7 +140,7 @@ interface RuleChipsProps {
   setEdit?: (e: { size: string; budget: string }) => void
 }
 
-function RuleChips({ card, defaults = new Set(), edit, setEdit }: RuleChipsProps) {
+export function RuleChips({ card, defaults = new Set(), edit, setEdit }: RuleChipsProps) {
   const und = card.allowed_underlyings[0]
   return (
     <ul className="flex flex-wrap gap-2" aria-label="Mandate rules">
@@ -197,8 +197,8 @@ export function ReviewStep({ draft, approved, edit, setEdit, busy, error, onSign
       <SpotlightCard className="rounded-xl p-5 sm:p-6" spotlightColor="#8B7CFF" style={CARD_STYLE}>
         <div className="flex flex-col gap-5">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-base font-semibold">{signing ? 'Draft mandate' : 'Your mandate'}</h2>
-            {signing ? <SourceTag source={draft.source} /> : <span className="font-medium text-pass">Signed</span>}
+            <h2 className="text-base font-semibold">{signing ? (draft.source ? 'Draft mandate' : 'Edited mandate') : 'Your mandate'}</h2>
+            {signing ? draft.source && <SourceTag source={draft.source} /> : <span className="font-medium text-pass">Signed</span>}
           </div>
           {signing
             ? <RuleChips card={card} edit={edit} setEdit={setEdit} defaults={new Set(draft.defaults_used ?? [])} />
