@@ -45,8 +45,8 @@ export function useOrder(p: OrderContext) {
   const missingPrice = preview.status === 'loading' ? needed.find((s) => !p.specs[s] && p.specErrors[s]) : undefined
   const canSubmit = !busy && preview.status !== 'idle' && preview.status !== 'invalid'
 
-  async function submit() {
-    if (!approved || !canSubmit) return
+  async function submit(): Promise<CheckResult | null> {
+    if (!approved || !canSubmit) return null
     setBusy(true)
     setError(null)
     try {
@@ -62,9 +62,11 @@ export function useOrder(p: OrderContext) {
         <span className="flex items-center gap-2"><DecisionBadge decision={r.result.decision} /> <SourceTag source={r.explanation.source} /></span>,
         { description: <Prose>{r.explanation.text}</Prose>, duration: 12_000 },
       )
+      return r.result
     } catch (e) {
       setAnswer(null) // don't leave an older decision next to the error
       setError((e as Error).message)
+      return null
     } finally {
       setBusy(false)
     }

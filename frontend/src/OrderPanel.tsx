@@ -1,5 +1,5 @@
 // Step 4: the agent's order, a live preview strip, budget meters and the engine's decision.
-import { useState } from 'react'
+import { useImperativeHandle, useState, type Ref } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -17,7 +17,18 @@ interface Props extends OrderContext {
   approved: Approved
   last: CheckResponse | null
   onFill: (seq: number) => Promise<void>
+  agent?: Ref<AgentHandle>
 }
+
+/** Lets the autoplay demo use this form exactly as a person would: example button, then submit. */
+export interface AgentHandle {
+  canFill: (label: QuickLabel) => boolean
+  fill: (label: QuickLabel) => void
+  submit: () => Promise<CheckResult | null>
+  checkable: boolean
+  failed: boolean
+}
+export type QuickLabel = 'Short 1 ETH' | 'Sell 5 ETH calls' | 'Drip 0.15 ETH' | 'Close position'
 
 const HOUR = 3600_000
 
@@ -39,7 +50,7 @@ export default function OrderPanel(p: Props) {
   })()
   const closeLeg = p.rows.find((r) => Number(r.size_coin) > 0)
   const closeCv = closeLeg && cvOf(closeLeg.symbol)
-  const quick: { label: string; ok: boolean; fill: () => Partial<OrderForm> }[] = [
+  const quick: { label: QuickLabel; ok: boolean; fill: () => Partial<OrderForm> }[] = [
     { label: 'Short 1 ETH', ok: !!perpCv, fill: () => ({ size: String(Math.round(1 / perpCv!)) }) },
     { label: 'Sell 5 ETH calls', ok: !!nearCall, fill: () => ({ symbol: nearCall!.symbol, size: String(Math.round(5 / nearCall!.contract_value)) }) },
     { label: 'Drip 0.15 ETH', ok: !!perpCv, fill: () => ({ size: String(Math.round(0.15 / perpCv!)) }) },
@@ -52,6 +63,16 @@ export default function OrderPanel(p: Props) {
     },
   ]
 
+  const fillWith = (q: (typeof quick)[number]) => set({ ...EMPTY_ORDER, ...q.fill() })
+  const find = (label: QuickLabel) => quick.find((q) => q.label === label)!
+  useImperativeHandle(p.agent, () => ({
+    canFill: (label) => find(label).ok,
+    fill: (label) => fillWith(find(label)),
+    submit,
+    checkable: preview.status === 'PASS' || preview.status === 'RESIZE' || preview.status === 'BLOCK',
+    failed: !!order.error || !!order.priceError,
+  }))
+
   const cv = cvOf(form.symbol)
   const sizeN = Number(form.size)
   const und = p.specs[form.symbol]?.underlying ?? 'coin'
@@ -63,7 +84,7 @@ export default function OrderPanel(p: Props) {
 
         <div className="flex flex-wrap gap-2" role="group" aria-label="Fill the form with an example order">
           {quick.map((q) => (
-            <Button key={q.label} variant="outline" size="sm" disabled={!q.ok} onClick={() => set({ ...EMPTY_ORDER, ...q.fill() })}>
+            <Button key={q.label} variant="outline" size="sm" disabled={!q.ok} onClick={() => fillWith(q)}>
               <span><Prose>{q.label}</Prose></span>
             </Button>
           ))}

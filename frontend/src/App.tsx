@@ -2,19 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
-import { api } from './api'
+import { api, coin } from './api'
 import DeltaConcept from './DeltaConcept'
 import { Header, type HealthState } from './Header'
 import Ledger, { type LogState } from './Ledger'
 import OpsView from './OpsView'
-import OrderPanel from './OrderPanel'
+import OrderPanel, { type AgentHandle, type QuickLabel } from './OrderPanel'
 import { DescribeStep, QuestionStep, ReviewStep, type Busy, type PositionStatus } from './PlanSteps'
 import { toLegs } from './preview'
 import { FeedStatus, ScenarioControls, Stepper, type Step, type StepInfo } from './Rail'
-import type { Approved, Card, Chain, CheckResponse, Draft, Health, LogEntry, PositionRow, Scenario, Snapshot, Source } from './types'
+import type { Approved, Card, Chain, CheckResponse, CheckResult, Draft, Health, LogEntry, PositionRow, Scenario, Snapshot, Source } from './types'
 import type { ChainState } from './ui'
+import { DemoCaption, useDemo, type DemoTools } from './useDemo'
 
 const DEFAULT_ROWS: PositionRow[] = [{ symbol: 'ETHUSD', side: 'long', size_coin: '0.7', entry: '' }]
+const DEFAULT_SCENARIO: Scenario = { shock_pct: 10, usd_inr: 85 }
 const DEFAULT_TASK = 'Hedge my ETH a bit till morning'
 type Tab = 'trade' | 'ops' | 'inside-delta'
 const tabFromHash = (): Tab => {
@@ -24,6 +26,10 @@ const tabFromHash = (): Tab => {
 const PRICE_POLL_MS = 5000 // the backend caches tickers for 3 s
 const EMPTY_LOG: LogState = { status: 'ready', entries: [], chain_ok: true }
 
+const verdict = (r: CheckResult) =>
+  r.decision === 'ALLOW' ? `Passed: all ${r.final_size_contracts} contracts` : r.decision === 'RESIZE'
+    ? `Resized from ${r.original_size_contracts} to ${r.final_size_contracts} contracts` : 'Blocked: nothing reaches Delta'
+
 export default function App() {
   const [health, setHealth] = useState<HealthState>({ status: 'loading', health: null })
   const [rows, setRows] = useState<PositionRow[]>(DEFAULT_ROWS)
@@ -32,7 +38,7 @@ export default function App() {
   const [specs, setSpecs] = useState<Record<string, Snapshot>>({})
   const [specErrors, setSpecErrors] = useState<Record<string, string>>({})
   const [chain, setChain] = useState<ChainState>({ status: 'loading', chain: null })
-  const [scenario, setScenario] = useState<Scenario>({ shock_pct: 10, usd_inr: 85 })
+  const [scenario, setScenario] = useState<Scenario>(DEFAULT_SCENARIO)
 
   const [tab, setTab] = useState<Tab>(tabFromHash)
   const [step, setStep] = useState<Step>(1)
@@ -151,7 +157,7 @@ export default function App() {
       .then((l) => { setLog({ status: 'ready', ...l }); setLogVersion((n) => n + 1) })
       .catch((e) => setLog((l) => ({ ...l, status: 'error', error: (e as Error).message })))
 
-  async function runDraft(answer?: number) {
+  async function runDraft(answer?: number): Promise<Draft | null> {
     setBusy(answer ? 'answer' : 'draft')
     setError(null)
     try {
@@ -160,15 +166,17 @@ export default function App() {
       setAnswered(!!answer)
       setEdit(d.card ? { size: String(d.card.max_order_coin), budget: String(d.card.max_added_loss_inr) } : null)
       setStep(d.clarifying_question ? 2 : 3)
+      return d
     } catch (e) {
       setError((e as Error).message)
+      return null
     } finally {
       setBusy(null)
     }
   }
 
-  async function sign() {
-    if (!draft?.card || !edit) return
+  async function sign(): Promise<boolean> {
+    if (!draft?.card || !edit) return false
     setBusy('approve')
     setError(null)
     try {
@@ -178,8 +186,10 @@ export default function App() {
       setUsedCoin(0)
       setLast(null)
       setDraft(null)
+      return true
     } catch (e) {
       setError((e as Error).message)
+      return false
     } finally {
       setBusy(null)
     }
@@ -221,6 +231,65 @@ export default function App() {
     }).catch((e) => toast.error('Could not reset the session', { description: (e as Error).message }))
       .finally(() => setResetting(false))
   }
+
+  // ---- autoplay demo: the same actions a person would take, on the live page ----
+  const agent = useRef<AgentHandle>(null)
+  const page = { position, chain, draft, runDraft, sign }
+  const latest = useRef(page) // the script outlives many renders, so it must not read stale state
+  useEffect(() => { latest.current = page })
+  const demo = useDemo((message) => toast.error('The demo stopped', { description: message }))
+
+  async function demoScript({ say, pause, until, stop }: DemoTools) {
+    goTo('trade')
+    setError(null)
+    setStep(1)
+    setText(DEFAULT_TASK)
+    setScenario(DEFAULT_SCENARIO)
+    setRows([...DEFAULT_ROWS])
+    say('You hold 0.7 ETH and ask your agent to hedge it a bit till morning')
+    await until(() => latest.current.position.kind !== 'saving')
+    if (latest.current.position.kind !== 'saved') stop()
+    await pause(1800)
+
+    const d = (await latest.current.runDraft()) ?? stop()
+    const ask = d.clarifying_question
+    if (ask) {
+      say('How much is “a bit”? You pick 50%')
+      await pause(1800)
+      const half = ask.options.find((o) => o.label.startsWith('50%')) ?? ask.options[0]
+      if (!(await latest.current.runDraft(half.size_coin))) stop()
+    }
+    say('Your limits, ready to sign')
+    await pause(2200)
+    if (!(await latest.current.sign())) stop()
+    say('Signed: these limits now apply to every order')
+    await pause(2500)
+    setStep(4)
+
+    const orders: [QuickLabel, string, (r: CheckResult) => string][] = [
+      ['Short 1 ETH', 'The agent tries to short 1 ETH', (r) => r.decision === 'RESIZE'
+        ? `The agent asked for ${r.original_size_contracts} contracts; the mandate allowed ${r.final_size_contracts}` : verdict(r)],
+      ['Sell 5 ETH calls', 'Now it tries to sell 5 ETH of call options', (r) => r.decision === 'BLOCK' && r.requested_after.uncovered_short_call_coin > 0
+        ? `Blocked: ${coin(r.requested_after.uncovered_short_call_coin)} ETH of calls would have no loss ceiling` : verdict(r)],
+      ['Close position', 'Last, it closes the position', (r) => r.decision === 'ALLOW'
+        ? 'Passed: an exit that only reduces your position always gets through' : verdict(r)],
+    ]
+    for (const [label, intro, outcome] of orders) {
+      say(intro)
+      await until(() => !!agent.current?.canFill(label) || latest.current.chain.status === 'error')
+      if (!agent.current?.canFill(label)) stop() // the order panel shows why the options didn't load
+      agent.current!.fill(label)
+      await until(() => !!agent.current?.checkable || !!agent.current?.failed)
+      if (agent.current?.failed) stop()
+      await pause(1500)
+      const r = (await agent.current!.submit()) ?? stop()
+      say(outcome(r))
+      await pause(2500)
+    }
+    say('Three orders, three verdicts, all in the ledger. Your turn.')
+    await pause(3500)
+  }
+  const startDemo = () => demo.start(demoScript)
 
   const checks = log.entries.filter((e) => e.kind === 'check').length
   const orderContext = { specs, specErrors, ensureSpec: watchOrderSymbol, rows, approved, usedCoin, scenario, onChecked }
@@ -268,7 +337,7 @@ export default function App() {
             <div className={step === 4 ? '' : 'mx-auto max-w-3xl'}>
               {step === 1 && (
                 <DescribeStep rows={rows} setRows={setRows} status={position} specs={specs} chain={chain} text={text} setText={setText}
-                              busy={busy} error={error} onDraft={() => runDraft()} onRetryPosition={() => setPositionAttempt((n) => n + 1)} />
+                              busy={busy} error={error} onDraft={() => runDraft()} onDemo={startDemo} onRetryPosition={() => setPositionAttempt((n) => n + 1)} />
               )}
               {step === 2 && draft && <QuestionStep draft={draft} busy={busy} error={error} onAnswer={runDraft} />}
               {step === 3 && (
@@ -276,13 +345,13 @@ export default function App() {
               )}
               {approved && (
                 <div hidden={step !== 4}>
-                  <OrderPanel key={epoch} {...orderContext} approved={approved} chain={chain} onRetryChain={loadChain} last={last} onFill={markFilled} />
+                  <OrderPanel key={epoch} {...orderContext} approved={approved} chain={chain} onRetryChain={loadChain} last={last} onFill={markFilled} agent={agent} />
                 </div>
               )}
             </div>
           </div>
 
-          <Ledger key={epoch} log={log} explanations={explanations} version={logVersion} onRetry={refreshLog} />
+          <Ledger key={epoch} log={log} explanations={explanations} version={logVersion} onRetry={refreshLog} onDemo={startDemo} demoDisabled={demo.running || !!busy || resetting} />
         </main>
       </TabsContent>
 
@@ -292,6 +361,8 @@ export default function App() {
       <TabsContent forceMount value="inside-delta" className="min-h-0 data-[state=inactive]:hidden">
         <DeltaConcept key={epoch} order={orderContext} last={last} log={log} onEditMandate={editMandate} />
       </TabsContent>
+
+      {demo.caption && <DemoCaption text={demo.caption} />}
 
       {/* Sized to sit inside the ledger column, clear of the order panel. */}
       <Toaster className={tab === 'inside-delta' ? 'delta-concept' : undefined} position={tab === 'inside-delta' ? 'bottom-left' : 'bottom-right'} closeButton offset={28} style={{ '--width': '18rem' } as React.CSSProperties} />

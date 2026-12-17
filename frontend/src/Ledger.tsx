@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { istClock } from '@/lib/format'
 import { api, coin, inr } from './api'
 import type { LogEntry, Source } from './types'
+import { DemoButton } from './useDemo'
 import { DecisionBadge, Empty, ErrorNote, Loading, Panel, Prose, SourceTag } from './ui'
 
 export type LogState = { status: 'loading' | 'ready' | 'error'; entries: LogEntry[]; chain_ok: boolean; error?: string }
@@ -95,7 +96,7 @@ function Brief({ version }: { version: number }) {
   )
 }
 
-export default function Ledger({ log, explanations, version, onRetry }: { log: LogState; explanations: Record<number, Explanation>; version: number; onRetry: () => void }) {
+export default function Ledger({ log, explanations, version, onRetry, onDemo, demoDisabled }: { log: LogState; explanations: Record<number, Explanation>; version: number; onRetry: () => void; onDemo: () => void; demoDisabled: boolean }) {
   const [selected, setSelected] = useState<LogEntry | null>(null)
   const items = useMemo<AnimatedListEntry[]>(() => [...log.entries].reverse().map((e) => ({ id: e.hash, title: e.symbol })), [log.entries])
   const byHash = useMemo(() => new Map(log.entries.map((e) => [e.hash, e])), [log.entries])
@@ -110,7 +111,12 @@ export default function Ledger({ log, explanations, version, onRetry }: { log: L
       {log.status === 'error' && <div className="p-3 pb-0"><ErrorNote onRetry={onRetry}>Ledger not loaded: {log.error}</ErrorNote></div>}
       <div className={`relative min-h-0 flex-1 ${count ? 'max-lg:h-[26rem] max-lg:flex-none' : ''}`}>
         {log.status === 'loading' ? <Loading label="Starting a clean session…" />
-          : !count ? log.status === 'ready' && <Empty title="No orders yet">Every order your agent sends is recorded here with its decision and hash.</Empty>
+          : !count ? log.status === 'ready' && (
+            <div className="flex flex-col items-center pb-6">
+              <Empty title="No orders yet">Every order your agent sends is recorded here with its decision and hash.</Empty>
+              <DemoButton onClick={onDemo} disabled={demoDisabled} />
+            </div>
+          )
           : (
             <div className="absolute inset-0">
               <AnimatedList
