@@ -93,6 +93,17 @@ function largestFeasible(size: number, okPrefix: (n: number) => boolean, loss: (
   return Math.max(0, largestPrefix(best, cap, (n) => loss(n) <= budget + EPS))
 }
 
+/** Plain-English R3 failure, from the net exposure before the order and after it as asked. */
+export function hedgeReason(before: number, after: number, und: string): string {
+  const pos = (x: number) => `${x > 0 ? 'long' : 'short'} ${fmt(Math.abs(x))} ${und}`
+  const what = Math.abs(before) <= EPS
+    ? `Would open a ${pos(after)} position when you have no ${und} exposure to hedge.`
+    : before * after < 0
+      ? `Would flip you from ${pos(before)} to ${pos(after)}.`
+      : `Would increase your exposure from ${pos(before)} to ${pos(after)}.`
+  return `${what} Your mandate only allows reducing exposure.`
+}
+
 /** The server's baseline at approval, restated for the scenario now on screen. */
 export function baselineAt(a: Approved, sc: Scenario): number {
   const s0 = a.approval_scenario
@@ -159,16 +170,17 @@ export function previewCheck(i: CheckInput): Preview {
   if (uncovered > uncoveredBefore + EPS) return block(`R5 · ${fmt(uncovered)} ${und} of short calls uncovered: no loss ceiling`)
   if (r3(n) && r4(n) && r5(n)) return pass()
 
+  const r3Reason = `R3 · ${hedgeReason(before, netExposure(after(n), market, und), und)}`
   const why = (k: number) =>
     !r4(k)
       ? `R4 · size cap: ${fmt(Math.max(0, card.max_order_coin - i.usedCoin))} of ${fmt(card.max_order_coin)} ${und} left`
       : !r3(k)
-        ? 'R3 · hedge only: this would add exposure or flip your position'
+        ? r3Reason
         : `R5 · added loss ${rupees(added(k))} is over the ${rupees(card.max_added_loss_inr)} budget`
 
   const final = largestFeasible(n, (k) => r3(k) && r4(k), added, card.max_added_loss_inr)
   // Explain with the rule that stops one more contract, not just any rule the full order breaks.
-  return final > 0 ? resize(final, why(final + 1)) : block(why(1))
+  return final > 0 ? resize(final, why(final + 1)) : block(r3(n) ? why(1) : r3Reason) // R3 first, as in the engine's rule order
 }
 
 /** Form text → what the strip should show. */

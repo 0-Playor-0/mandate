@@ -6,8 +6,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 import { coin, inr, signed } from './api'
-import type { Preview } from './preview'
-import type { Approved, CheckResponse, CheckResult, OrderForm, RiskState } from './types'
+import { hedgeReason, type Preview } from './preview'
+import type { Approved, CheckResponse, CheckResult, OrderForm, RiskState, Rule } from './types'
 import { DecisionBadge, Empty, ErrorNote, Field, Prose, StepHeading, SymbolSelect, type ChainState } from './ui'
 import { EMPTY_ORDER, useOrder, type OrderContext, type OrderState } from './useOrder'
 
@@ -125,11 +125,16 @@ const STRIP = {
   BLOCK: 'border-block/40 bg-block/10',
 }
 
+/** The engine's rule detail, with a failed R3 put in plain English using the engine's own numbers. */
+function ruleDetail(x: Rule, und: string): string {
+  return x.id === 'R3' && x.pass === false ? hedgeReason(Number(x.numbers.net_before), Number(x.numbers.net_after), und) : x.detail
+}
+
 /** The failed rule that matters most: an unlimited loss first, otherwise the first one the engine lists. */
 function blockReason(r: CheckResult): string {
   const failed = r.rules.filter((x) => x.pass === false)
   const rule = failed.find((x) => x.numbers.unbounded === true) ?? failed[0]
-  return rule ? `${rule.id} · ${rule.detail}` : 'Blocked'
+  return rule ? `${rule.id} · ${ruleDetail(rule, r.underlying)}` : 'Blocked'
 }
 
 /** What sits under a submit button: an error, or the check strip. */
@@ -298,7 +303,7 @@ function Result({ r: { result: r, log_entry }, stale, onFill }: { r: CheckRespon
               <span className={cn('text-xs font-medium', x.pass === true ? 'text-pass' : x.pass === false ? 'text-block' : 'text-muted-foreground')}>
                 {x.pass === true ? 'Pass' : x.pass === false ? 'Fail' : 'n/a'}
               </span>
-              <span className="break-words">{x.name}: <span className="text-muted-foreground"><Prose>{x.detail}</Prose></span></span>
+              <span className="break-words">{x.name}: <span className="text-muted-foreground"><Prose>{ruleDetail(x, r.underlying)}</Prose></span></span>
             </li>
           ))}
         </ul>

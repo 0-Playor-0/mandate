@@ -29,6 +29,7 @@ DEFAULT_EXPIRY_HOURS = 8.0
 MORNING_HHMM = "08:00"
 CLARIFY_FRACTIONS = (0.25, 0.5, 0.75)
 NO_HOLDING_COIN_OPTIONS = (0.1, 0.25, 0.5)  # suggested sizes when nothing is held
+OVERNIGHT_SPAN = timedelta(hours=6)  # the brief says "overnight" only if the orders span more than this
 COOLDOWN_S = 20.0  # skip Gemini this long after it fails, so the UI stays fast
 TOTAL_WAIT_S = 8.0  # one budget across primary + fallback model
 
@@ -294,14 +295,19 @@ class Advisor:
     # ---- 3. morning brief -------------------------------------------------------
 
     async def brief(self, facts: dict) -> dict:
-        """3-4 sentences on the session; facts come from the log (see brief_facts)."""
+        """2-4 sentences on the session; facts come from the log (see brief_facts)."""
         if not facts["orders_checked"]:
             return {"text": "No agent orders were checked in this session yet.", "source": "template"}
         facts_json = json.dumps(facts, separators=(",", ":"))
         prompt = (
-            "Write a morning brief for a crypto trader in 3-4 plain sentences about what their trading "
-            "agent tried overnight and what the risk gateway did. Use only numbers from the JSON, written "
-            "as given (you may round). No advice, no times.\n" + facts_json
+            "Write a morning brief for a crypto trader in 2-4 plain sentences about what their trading "
+            f"agent tried {'overnight' if facts['overnight'] else 'in this session'} and what the risk gateway did. "
+            "Use only numbers from the JSON, written as given (you may round). "
+            "Name the asset in every size, e.g. '0.35 ETH'; never write 'coin' or 'coins'. "
+            "Write ratios as in the JSON, e.g. '1 of 2 orders', never as a percentage. "
+            + ("" if facts["overnight"] else "Do not say 'overnight' or 'last night'. ")
+            + "Only mention what is in the JSON: do not say that something was zero or did not happen. "
+            "No advice, no times.\n" + facts_json
         )
 
         def accept(raw: str) -> str | None:
@@ -382,25 +388,41 @@ def template_explanation(r: dict) -> str:
 
 
 def brief_facts(log: list[dict], value: dict) -> dict:
-    """The subset of the log the brief may talk about."""
+    """The subset of the log the brief may talk about. Metrics that are 0 are left out."""
     checks = [e for e in log if e["kind"] == "check"]
-    return {
-        "orders_checked": value["orders_checked"], "counts": value["counts"],
-        "pct_orders_sent_to_exchange": value["reached_delta_pct"], "volume_kept_usd": value["volume_kept_usd"],
-        "loss_prevented_inr": value["loss_prevented_inr"], "fills": value["fills"],
-        "orders": [{"order": f"{e['side']} {fmt_coin(e['asked_coin'])} {e['underlying']} via {e['symbol']}",
-                    "decision": e["decision"], "sent_coin": e["sent_coin"]} for e in checks[-12:]],
-    }
+    n, counts = value["orders_checked"], value["counts"]
+    times = [datetime.fromisoformat(e["time"]) for e in checks]
+    facts = {"orders_checked": n, "overnight": bool(times) and max(times) - min(times) > OVERNIGHT_SPAN}
+    ratios = {"allowed": counts["ALLOW"], "resized": counts["RESIZE"], "blocked": counts["BLOCK"],
+              "reached_exchange": counts["ALLOW"] + counts["RESIZE"]}
+    facts |= {k: f"{v} of {plural(n, 'order')}" for k, v in ratios.items() if v}
+    metrics = {k: value[k] for k in ("volume_kept_usd", "loss_prevented_inr")}
+    facts |= {k: v for k, v in metrics.items() if round(v)}
+    if value["fills"]:
+        facts["fills"] = value["fills"]
+    facts["orders"] = [
+        {"order": f"{e['side']} {fmt_coin(e['asked_coin'])} {e['underlying']} via {e['symbol']}", "decision": e["decision"],
+         **({"sent": f"{fmt_coin(e['sent_coin'])} {e['underlying']}"} if e["sent_coin"] else {})}
+        for e in checks[-12:]]
+    return facts
+
+
+def plural(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
 def template_brief(f: dict) -> str:
-    c = f["counts"]
-    worst = next((o for o in reversed(f["orders"]) if o["decision"] == "BLOCK"), None)
-    parts = [
-        f"Your agent sent {f['orders_checked']} orders: {c['ALLOW']} allowed, {c['RESIZE']} resized, {c['BLOCK']} blocked.",
-        f"{f['pct_orders_sent_to_exchange']:g}% reached Delta in a safe size; resizing kept ${f['volume_kept_usd']:,.0f} of notional that a plain reject would have dropped.",
-        f"Worst-case loss avoided at the stress move: ₹{f['loss_prevented_inr']:,.0f}.",
-    ]
-    if worst:
+    when = " overnight" if f["overnight"] else ""
+    outcomes = ", ".join(f"{f[k].split()[0]} {k}" for k in ("allowed", "resized", "blocked") if k in f)
+    parts = [f"Your agent sent {plural(f['orders_checked'], 'order')}{when}: {outcomes}."]
+    if "reached_exchange" in f:
+        parts.append(f"{f['reached_exchange']} reached Delta in a safe size.")
+    if "volume_kept_usd" in f:
+        parts.append(f"Resizing kept ${f['volume_kept_usd']:,.0f} of volume that a plain reject would have dropped.")
+    if "loss_prevented_inr" in f:
+        parts.append(f"Worst-case loss avoided at the stress move: ₹{f['loss_prevented_inr']:,.0f}.")
+    if "fills" in f:
+        parts.append(f"Marked as filled: {plural(f['fills'], 'order')}.")
+    if worst := next((o for o in reversed(f["orders"]) if o["decision"] == "BLOCK"), None):
         parts.append(f"Blocked example: {worst['order']}.")
     return " ".join(parts)

@@ -1,4 +1,5 @@
 // Right column: the hash-chained decision ledger and the morning brief.
+import { Newspaper } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import AnimatedList, { type AnimatedListEntry } from '@/components/react-bits/AnimatedList'
 import { Button } from '@/components/ui/button'
@@ -17,6 +18,12 @@ const LIST_STYLE = {
   '--al-ink': 'var(--text)', '--al-muted': 'var(--muted-text)', '--al-thumb': 'var(--input)',
 } as React.CSSProperties
 
+/** Stress loss after this order, compared with when the mandate was signed. */
+function RiskChange({ inr: x }: { inr: number }) {
+  if (Math.abs(x) < 0.5) return <>risk unchanged</>
+  return <span className={x < 0 ? 'text-pass' : 'text-block'}>risk {x < 0 ? '↓' : '↑'} <span className="num">{inr(Math.abs(x))}</span></span>
+}
+
 function Row({ e }: { e: LogEntry }) {
   const check = e.kind === 'check'
   return (
@@ -32,7 +39,7 @@ function Row({ e }: { e: LogEntry }) {
           : `${e.side} ${coin(e.coin!)} ${e.symbol} (order #${e.fill_of})`}</Prose>
       </p>
       <p className="truncate text-xs text-muted-foreground">
-        <Prose>{check ? `${e.symbol}${e.reduce_only ? ', reduce-only' : ''} · added ${inr(e.added_loss_inr!)}` : 'position updated'}</Prose>
+        {check ? <>{e.symbol}{e.reduce_only ? ', reduce-only' : ''} · <RiskChange inr={e.added_loss_inr!} /></> : 'position updated'}
       </p>
     </div>
   )
@@ -58,7 +65,7 @@ function EntryDialog({ entry, explanation, onClose }: { entry: LogEntry | null; 
   )
 }
 
-function Brief({ disabled, version }: { disabled: boolean; version: number }) {
+function Brief({ version }: { version: number }) {
   const [open, setOpen] = useState(false)
   const [brief, setBrief] = useState<Explanation | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -72,7 +79,7 @@ function Brief({ disabled, version }: { disabled: boolean; version: number }) {
 
   return (
     <>
-      <Button variant="outline" className="w-full" disabled={disabled} onClick={() => { setOpen(true); if (!brief) run() }}>Morning brief</Button>
+      <Button variant="secondary" className="w-full" onClick={() => { setOpen(true); if (!brief) run() }}><Newspaper aria-hidden="true" /> Morning brief</Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
@@ -99,7 +106,7 @@ export default function Ledger({ log, explanations, version, onRetry }: { log: L
       <span className={`text-xs font-medium ${log.chain_ok ? 'text-pass' : 'text-block'}`}>{log.chain_ok ? 'Hash chain verified' : 'Hash chain broken'}</span>
     )}>
       {/* Above the list, so the explanation toast (bottom right) never covers it. */}
-      <div className="border-b p-3"><Brief disabled={!log.entries.some((e) => e.kind === 'check')} version={version} /></div>
+      <div className="border-b p-3"><Brief version={version} /></div>
       {log.status === 'error' && <div className="p-3 pb-0"><ErrorNote onRetry={onRetry}>Ledger not loaded: {log.error}</ErrorNote></div>}
       <div className={`relative min-h-0 flex-1 ${count ? 'max-lg:h-[26rem] max-lg:flex-none' : ''}`}>
         {log.status === 'loading' ? <Loading label="Starting a clean session…" />

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from mandate.ai import IST, Advisor, numbers_supported, parse_task, template_explanation
+from mandate.ai import IST, Advisor, brief_facts, numbers_supported, parse_task, template_brief, template_explanation
 from mandate.engine import Card, CardState, Leg, Order, Quote, Scenario, check_order, stress
 
 NOW = datetime(2026, 12, 17, 22, 0, tzinfo=IST)  # 10 pm IST
@@ -154,3 +154,46 @@ def test_parser_fills_fields_gemini_left_empty():
     assert out["source"] == "ai"
     assert datetime.fromisoformat(out["card"]["expires_at"]) == datetime(2026, 12, 18, 8, 0, tzinfo=IST)
     assert out["card"]["max_added_loss_inr"] == 4000 and out["defaults_used"] == []
+
+
+# ---- morning brief ------------------------------------------------------------------
+
+def brief_log(*orders):
+    """(decision, asked, sent, hours after the first order) → facts as the API builds them."""
+    from mandate.ledger import Projection, value
+    log = [{"kind": "check", "time": (NOW + timedelta(hours=h)).isoformat(), "symbol": "ETHUSD", "side": "sell",
+            "underlying": "ETH", "decision": d, "asked_coin": asked, "sent_coin": sent, "spot_usd": 1400,
+            "stress_as_asked_inr": 9000, "stress_as_sent_inr": 8000 if d == "BLOCK" else 9000,
+            "prev_hash": "", "hash": ""} for d, asked, sent, h in orders]
+    return brief_facts(log, value(log, Projection()))
+
+
+def test_brief_uses_ratios_names_the_asset_and_omits_zero_metrics():
+    f = brief_log(("RESIZE", 1, 0.35, 0), ("BLOCK", 5, 0, 1))
+    assert f["reached_exchange"] == "1 of 2 orders" and f["resized"] == "1 of 2 orders"
+    assert f["orders"][0]["sent"] == "0.35 ETH" and "sent" not in f["orders"][1]
+    assert "allowed" not in f and "fills" not in f
+    text = template_brief(f)
+    assert "1 of 2 orders reached Delta" in text and "₹1,000" in text
+    assert not any(w in text.lower() for w in ("coin", "%", "overnight", "filled", "allowed"))
+    assert numbers_supported(text, json.dumps(f))
+
+
+def test_brief_with_only_a_block_drops_every_zero():
+    text = template_brief(brief_log(("BLOCK", 5, 0, 0)))
+    assert text.startswith("Your agent sent 1 order: 1 blocked.")
+    assert "reached" not in text and "$" not in text
+
+
+@pytest.mark.parametrize("hours,expected", [(6, False), (6.1, True)])
+def test_brief_says_overnight_only_past_six_hours(hours, expected):
+    f = brief_log(("ALLOW", 0.1, 0.1, 0), ("ALLOW", 0.1, 0.1, hours))
+    assert f["overnight"] is expected and ("overnight" in template_brief(f)) is expected
+    prompts = []
+
+    async def capture(prompt, schema):
+        prompts.append(prompt)
+        return "Your agent sent 99 orders."  # invented number → still rejected
+
+    assert run(Advisor(capture).brief(f))["source"] == "template"
+    assert ("Do not say 'overnight'" in prompts[0]) is not expected

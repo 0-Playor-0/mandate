@@ -47,10 +47,11 @@ export function Panel({ title, aside, className, children }: { title: ReactNode;
   )
 }
 
-export function StepHeading({ title, children }: { title: string; children: ReactNode }) {
+export function StepHeading({ title, tagline, children }: { title: string; tagline?: string; children: ReactNode }) {
   return (
     <div>
       <h1 className="text-xl font-semibold tracking-tight text-balance">{title}</h1>
+      {tagline && <p className="mt-1 font-medium text-brand">{tagline}</p>}
       <p className="mt-1 max-w-prose text-muted-foreground">{children}</p>
     </div>
   )

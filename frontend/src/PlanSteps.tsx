@@ -34,7 +34,7 @@ export function DescribeStep(p: DescribeProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <StepHeading title="What should your agent do?">
+      <StepHeading title="What should your agent do?" tagline="Your trading rules, enforced on every order your agent sends.">
         Set what you hold, then give the agent one task in plain words. Mandate turns it into limits every order must pass.
       </StepHeading>
 
