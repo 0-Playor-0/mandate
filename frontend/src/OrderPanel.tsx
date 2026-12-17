@@ -8,6 +8,7 @@ import { coin, inr, signed } from './api'
 import { BudgetMeters } from './BudgetMeters'
 import { OrderCheck, ruleDetail } from './CheckStrip'
 import type { Approved, CheckResponse, CheckResult, OrderForm, RiskState } from './types'
+import { FlowPath } from './FlowPath'
 import { DecisionBadge, Empty, ErrorNote, Field, Prose, StepHeading, SymbolSelect, type ChainState } from './ui'
 import { EMPTY_ORDER, useOrder, type OrderContext } from './useOrder'
 
@@ -91,6 +92,8 @@ export default function OrderPanel(p: Props) {
         </div>
 
         {p.chain.status === 'error' && <ErrorNote onRetry={p.onRetryChain}>Options did not load. Perpetuals still work.</ErrorNote>}
+
+        <FlowPath last={p.last} />
 
         <form className="grid grid-cols-2 gap-3 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); submit() }}>
           <Field label="Symbol" className="col-span-2"><SymbolSelect value={form.symbol} onChange={(s) => set({ symbol: s })} chain={p.chain} /></Field>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { MotionConfig } from 'motion/react'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
@@ -323,6 +324,7 @@ export default function App() {
   ]
 
   return (
+    <MotionConfig reducedMotion="user">
     <Tabs value={tab} onValueChange={(t) => goTo(t as Tab)} className="flex min-h-dvh flex-col gap-0 lg:h-dvh lg:overflow-hidden">
       <Header health={health} approved={approved} value={value} onOpenOps={() => goTo('ops')} onReset={reset} resetting={resetting} />
 
@@ -369,5 +371,6 @@ export default function App() {
       {/* Sized to sit inside the ledger column, clear of the order panel. */}
       <Toaster className={tab === 'inside-delta' ? 'delta-concept' : undefined} position={tab === 'inside-delta' ? 'bottom-left' : 'bottom-right'} closeButton offset={28} style={{ '--width': '18rem' } as React.CSSProperties} />
     </Tabs>
+    </MotionConfig>
   )
 }
