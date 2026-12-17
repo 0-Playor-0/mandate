@@ -8,6 +8,7 @@ import { SCAM, useAgentTrader } from './AgentPanel'
 import { api } from './api'
 import { BottomPanel, type BottomTab, type Explanation, type LogState } from './BottomPanel'
 import { ConnectionBar, ContractStrip, Ribbon, TopNav, type HealthState } from './Chrome'
+import { CapUsedUp } from './CapUsedUp'
 import { Checklist, type Task } from './Checklist'
 import { DemoStage, TourButton, useTour, type TourStep, type TourTools } from './DemoStage'
 import { CreateMandate, SignedMandate, type Busy, type PositionStatus, type Step } from './MandatePanel'
@@ -233,7 +234,7 @@ function Desk({ onReset }: { onReset: () => void }) {
   function onChecked(r: CheckResponse) {
     setUsedCoin(r.used_coin)
     setLast(r)
-    setExplanations((m) => ({ ...m, [r.log_entry.seq]: r.explanation }))
+    setExplanations((m) => ({ ...m, [r.log_entry.seq]: { ...r.explanation, body: r.result.order_payload } }))
     refreshLog()
   }
 
@@ -372,6 +373,9 @@ function Desk({ onReset }: { onReset: () => void }) {
 
   const options = chain.chain?.expiries.flatMap((e) => e.options)
   const signed = approved && !editing
+  // Less than one contract left: every new order would be blocked.
+  const capUsedUp = !!approved && approved.card.max_order_coin - usedCoin < (specs.ETHUSD?.contract_value ?? 0) - 1e-9
+  const capNotice = capUsedUp && <CapUsedUp onEdit={() => { setEnded(false); editMandate() }} onReset={onReset} />
   return (
     <div data-hint={welcome || ended ? undefined : hint} className="flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
       <Ribbon />
@@ -393,14 +397,14 @@ function Desk({ onReset }: { onReset: () => void }) {
           <BottomPanel tab={bottom} setTab={setBottom} log={log} onRetryLog={refreshLog} explanations={explanations} trader={trader} card={approved?.card ?? null} onImpact={setImpact} usdInr={scenario.usd_inr}
                        cvOf={(s) => specs[s]?.contract_value ?? options?.find((o) => o.symbol === s)?.contract_value} />
         </div>
-        <OrderTicket order={order} specs={specs} rows={rows} chain={chain} onRetryChain={loadChain} last={last} />
+        <OrderTicket order={order} specs={specs} rows={rows} chain={chain} onRetryChain={loadChain} last={last} notice={!tour.active && !editing && capNotice} />
       </main>
       <ConnectionBar health={health} shock={scenario.shock_pct} usdInr={scenario.usd_inr} />
       <DemoStage tour={tour} above="bottom-panel" extra={tour.view?.at === AGENT_STEP && (
         <Button variant="secondary" size="xs" disabled={trader.stage !== 'idle'} onClick={() => { setBottom('inbox'); setTimeout(() => document.querySelector<HTMLTextAreaElement>('#agent-message')?.select(), 50) }}>Try another message</Button>
       )} />
       <Welcome open={welcome} onClose={closeWelcome} onTour={startTour} canTour={canTour || !ready} />
-      <EndCard open={ended} points={recap(approved, log.entries, impact)} onClose={() => setEnded(false)} />
+      <EndCard open={ended} points={recap(approved, log.entries, impact)} onClose={() => setEnded(false)} notice={capNotice} />
     </div>
   )
 }

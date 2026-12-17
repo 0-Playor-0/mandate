@@ -66,13 +66,13 @@ export function orderCard({ result: r, log_entry }: CheckResponse, reason: strin
   const base = { look: 'verdict', time: log_entry.time }
   if (r.decision === 'RESIZE') return {
     ...base, title: 'Resized, not rejected', happened: `${asked} ${reason}`,
-    matters: "The trade still reaches Delta, sized to the trader's limits: Delta keeps the volume.",
+    matters: "The trade would still reach Delta, sized to the trader's limits: Delta would keep the volume.",
   }
   if (r.decision === 'BLOCK') return {
     ...base, title: 'Blocked', happened: `${asked} ${reason}`,
-    matters: unlimited(r) ? "Uncovered calls mean unlimited loss. Stopped before Delta's book." : "It broke the signed limits at any size, so nothing reaches Delta's book.",
+    matters: unlimited(r) ? "Uncovered calls mean unlimited loss. Stopped before Delta's book." : "It broke the signed limits at any size, so nothing would reach Delta's book.",
   }
-  return { ...base, title: 'Passed', happened: `${asked} ${reason}`, matters: 'Good orders go straight through. Mandate only steps in when a limit is at stake.' }
+  return { ...base, title: 'Passed', happened: `${asked} ${reason}`, matters: 'Good orders would go straight through. Mandate only steps in when a limit is at stake.' }
 }
 
 /** Says the model was manipulated only if `scam` is our fake support message and its order matches an amount that message pushed for. */
@@ -96,7 +96,7 @@ export interface Impact { value: Value; feeInr: number; feePct: number }
 
 export function impactCard({ value: v, feeInr, feePct }: Impact): Narration {
   return {
-    title: 'What Delta keeps', look: 'bottom-panel',
+    title: 'What Delta would keep', look: 'bottom-panel',
     happened: `${v.orders_checked} order${s(v.orders_checked)} checked: ${usd(v.volume_kept_usd)} volume kept, ${inr(v.loss_prevented_inr)} loss prevented, ${smallInr(feeInr)} fees (assumed ${feePct}%).`,
     matters: v.chain_ok ? 'Each log entry is chained to the last, so nobody can quietly edit a verdict.' : 'Warning: the log failed its chain check, so don’t trust these figures.',
   }
@@ -110,6 +110,6 @@ export function recap(approved: Approved | null, entries: LogEntry[], impact: Im
   return [
     approved && `One sentence became a signed mandate: at most ${coin(approved.card.max_order_coin)} ${approved.card.allowed_underlyings[0]} and ${inr(approved.card.max_added_loss_inr)} added loss.`,
     last && `${checks.length} agent order${s(checks.length)} checked on live prices: ${n('ALLOW')} passed, ${n('RESIZE')} resized, ${n('BLOCK')} blocked. Last at ${istClock(last.time)} IST.`,
-    impact && impact.value.orders_checked > 0 && `${usd(impact.value.volume_kept_usd)} of volume kept for Delta, ${inr(impact.value.loss_prevented_inr)} of loss prevented for the trader.`,
+    impact && impact.value.orders_checked > 0 && `${usd(impact.value.volume_kept_usd)} of volume Delta would keep, ${inr(impact.value.loss_prevented_inr)} of loss prevented for the trader.`,
   ].filter((x): x is string => !!x)
 }

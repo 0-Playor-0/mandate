@@ -54,6 +54,14 @@ function uncoveredCalls(legs: PreviewLeg[], m: Market, und: string): number {
   return Math.max(0, short - cover)
 }
 
+/** USD change of one coin when the underlying moves by d. Options are bounded as in engine.option_move: a call can't
+ * gain more than the underlying rises or lose more than it falls, and a put mirrors that. */
+function moveUsd(q: Snapshot, d: number): number {
+  if (isPerp(q)) return d
+  const limit = isCall(q) ? d : -d
+  return Math.min(Math.max(delta(q) * d + 0.5 * gamma(q) * d * d, Math.min(0, limit)), Math.max(0, limit))
+}
+
 /** Worst-case loss in INR for a ±shock move, summed over underlyings. */
 export function stressInr(legs: PreviewLeg[], m: Market, sc: Scenario): number {
   const by: Record<string, { down: number; up: number }> = {}
@@ -61,9 +69,8 @@ export function stressInr(legs: PreviewLeg[], m: Market, sc: Scenario): number {
     const q = m[l.symbol]
     const u = (by[q.underlying] ??= { down: 0, up: 0 })
     const ds = (spot(q) * sc.shock_pct) / 100
-    const convex = 0.5 * gamma(q) * ds * ds
-    u.down += l.qty * (-delta(q) * ds + convex)
-    u.up += l.qty * (delta(q) * ds + convex)
+    u.down += l.qty * moveUsd(q, -ds)
+    u.up += l.qty * moveUsd(q, ds)
   }
   return Object.values(by).reduce((t, u) => t + Math.max(0, -u.down, -u.up) * sc.usd_inr, 0)
 }

@@ -293,7 +293,7 @@ async def fill(request: Request, sid: SessionHeader, body: FillIn) -> dict:
     if entry is None:
         raise HTTPException(404, f"No checked order #{body.seq} in this session")
     if entry["decision"] == "BLOCK":
-        raise HTTPException(409, "A blocked order never reached Delta, so it cannot fill")
+        raise HTTPException(409, "A blocked order would never reach Delta, so it cannot fill")
     if any(e["kind"] == "fill" and e["fill_of"] == body.seq for e in s.log):
         raise HTTPException(409, f"Order #{body.seq} is already marked as filled")
     sign = 1 if entry["side"] == "buy" else -1

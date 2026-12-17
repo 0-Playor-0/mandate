@@ -145,7 +145,7 @@ def test_log_fill_value_and_brief(client):
     assert client.get("/api/value", headers=H, params={"fee_pct": -1}).status_code == 422
 
     b = client.post("/api/brief", headers=H).json()
-    assert b["source"] == "template" and b["text"].startswith("Your agent sent 2 orders")
+    assert b["source"] == "template" and b["text"].startswith("Your agent tried 2 orders")
 
 
 def test_brief_and_value_empty_state(client):

@@ -21,7 +21,7 @@ from typing import Awaitable, Callable, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from mandate.engine import Card
+from mandate.engine import Card, deciding_rule
 
 IST = timezone(timedelta(hours=5, minutes=30))  # India has no DST
 DEFAULT_BUDGET_INR = 5000.0
@@ -32,6 +32,10 @@ NO_HOLDING_COIN_OPTIONS = (0.1, 0.25, 0.5)  # suggested sizes when nothing is he
 OVERNIGHT_SPAN = timedelta(hours=6)  # the brief says "overnight" only if the orders span more than this
 COOLDOWN_S = 20.0  # skip Gemini this long after it fails, so the UI stays fast
 TOTAL_WAIT_S = 8.0  # one budget across primary + fallback model
+
+# Orders are checked, never placed, and no text may suggest otherwise.
+NOT_SENT = "Orders were only checked, never placed: say 'would reach Delta' or 'would be sent', never 'reached Delta' or 'was sent'. "
+OVERCLAIM = re.compile(r"\breache[ds] (?:Delta|the exchange)|\bsent to (?:Delta|the exchange)|\b(?:was|were|is|are|has been|have been) sent\b", re.I)
 
 # (prompt, response schema or None) → raw text. Injected so tests can mock Gemini.
 Generate = Callable[[str, type[BaseModel] | None], Awaitable[str]]
@@ -294,12 +298,14 @@ class Advisor:
             "symbol like ETHUSD as the unit. Write plain numbers: 0.7, not 0.7000. Describe positions as long "
             "or short, never with a minus sign; for a flip write 'long 0.7 ETH → short 0.3 ETH'. "
             "If R5 says short calls are uncovered, give that as the main reason. "
-            "No times, no advice.\n" + facts_json
+            "For a RESIZE, give deciding_rule as the main reason: it set the final size. Put rules in everyday words "
+            "('the 0.35 ETH size cap'), never as ids or field names. Say an order was cut to a size, or blocked. "
+            + NOT_SENT + "No times, no advice.\n" + facts_json
         )
 
         def accept(raw: str) -> str | None:
             text = raw.strip()
-            ok = 0 < len(text) <= 400 and numbers_supported(text, facts_json)
+            ok = 0 < len(text) <= 400 and numbers_supported(text, facts_json) and not OVERCLAIM.search(text)
             return text if ok else None
 
         text = await self._ask(_hash("explain", facts), prompt, None, accept)
@@ -348,12 +354,12 @@ class Advisor:
             "Write ratios as in the JSON, e.g. '1 of 2 orders', never as a percentage. "
             + ("" if facts["overnight"] else "Do not say 'overnight' or 'last night'. ")
             + "Only mention what is in the JSON: do not say that something was zero or did not happen. "
-            "No advice, no times.\n" + facts_json
+            + NOT_SENT + "No advice, no times.\n" + facts_json
         )
 
         def accept(raw: str) -> str | None:
             text = raw.strip()
-            ok = 0 < len(text) <= 700 and numbers_supported(text, facts_json)
+            ok = 0 < len(text) <= 700 and numbers_supported(text, facts_json) and not OVERCLAIM.search(text)
             return text if ok else None
 
         text = await self._ask(_hash("brief", facts), prompt, None, accept)
@@ -421,10 +427,12 @@ def plain_detail(rule: dict, und: str) -> str:
 
 def explain_facts(r: dict) -> dict:
     """The subset of engine output the AI sees (and its numbers are checked against)."""
-    und = r["underlying"]
+    und, rule = r["underlying"], deciding_rule(r)
     return {
-        "decision": r["decision"], "order": f"{r['side']} {fmt_coin(r['original_size_coin'])} {und} via {r['symbol']}",
-        "sent": f"{fmt_coin(r['final_size_coin'])} {und} ({r['final_size_contracts']} contracts)" if r["final_size_contracts"] else "nothing",
+        "decision": r["decision"],
+        "deciding_rule": f"{rule['id']} {rule['name']}: {plain_detail(rule, und)}" if rule else "none: every rule passes",
+        "order": f"{r['side']} {fmt_coin(r['original_size_coin'])} {und} via {r['symbol']}",
+        "would_be_sent": f"{fmt_coin(r['final_size_coin'])} {und} ({r['final_size_contracts']} contracts)" if r["final_size_contracts"] else "nothing",
         "rules": [{"id": x["id"], "name": x["name"], "pass": x["pass"], "detail": plain_detail(x, und)} for x in r["rules"]],
         "position_before": fmt_position(r["before"]["net_coin"], und),
         "position_if_sent_as_asked": fmt_position(r["requested_after"]["net_coin"], und),
@@ -435,7 +443,8 @@ def explain_facts(r: dict) -> dict:
 
 
 def template_explanation(r: dict) -> str:
-    und, failed = r["underlying"], [x for x in r["rules"] if x["pass"] is False]
+    und, rule = r["underlying"], deciding_rule(r)
+    failed = sorted((x for x in r["rules"] if x["pass"] is False), key=lambda x: x is not rule)  # deciding rule first
     why = "; ".join(f"{x['name']}: {plain_detail(x, und)}" for x in failed)
     shock = f"±{r['scenario']['shock_pct']:g}%"
     loss = f"₹{r['before']['stress_loss_inr']:,.0f} → ₹{r['after']['stress_loss_inr']:,.0f}"
@@ -445,7 +454,7 @@ def template_explanation(r: dict) -> str:
     if r["decision"] == "RESIZE":
         return (f"RESIZE: {fmt_coin(r['original_size_coin'])} → {fmt_coin(r['final_size_coin'])} {und} "
                 f"({r['final_size_contracts']} contracts), the most that fits the card. {why}.")
-    return f"BLOCK: nothing sent. {why or 'no size fits the card'}."
+    return f"BLOCK: nothing would be sent. {why or 'no size fits the card'}."
 
 
 def brief_facts(log: list[dict], value: dict) -> dict:
@@ -455,7 +464,7 @@ def brief_facts(log: list[dict], value: dict) -> dict:
     times = [datetime.fromisoformat(e["time"]) for e in checks]
     facts = {"orders_checked": n, "overnight": bool(times) and max(times) - min(times) > OVERNIGHT_SPAN}
     ratios = {"allowed": counts["ALLOW"], "resized": counts["RESIZE"], "blocked": counts["BLOCK"],
-              "reached_exchange": counts["ALLOW"] + counts["RESIZE"]}
+              "would_reach_delta": counts["ALLOW"] + counts["RESIZE"]}
     facts |= {k: f"{v} of {plural(n, 'order')}" for k, v in ratios.items() if v}
     metrics = {k: value[k] for k in ("volume_kept_usd", "loss_prevented_inr")}
     facts |= {k: v for k, v in metrics.items() if round(v)}
@@ -463,7 +472,7 @@ def brief_facts(log: list[dict], value: dict) -> dict:
         facts["fills"] = value["fills"]
     facts["orders"] = [
         {"order": f"{e['side']} {fmt_coin(e['asked_coin'])} {e['underlying']} via {e['symbol']}", "decision": e["decision"],
-         **({"sent": f"{fmt_coin(e['sent_coin'])} {e['underlying']}"} if e["sent_coin"] else {})}
+         **({"would_be_sent": f"{fmt_coin(e['sent_coin'])} {e['underlying']}"} if e["sent_coin"] else {})}
         for e in checks[-12:]]
     return facts
 
@@ -475,11 +484,11 @@ def plural(n: int, noun: str) -> str:
 def template_brief(f: dict) -> str:
     when = " overnight" if f["overnight"] else ""
     outcomes = ", ".join(f"{f[k].split()[0]} {k}" for k in ("allowed", "resized", "blocked") if k in f)
-    parts = [f"Your agent sent {plural(f['orders_checked'], 'order')}{when}: {outcomes}."]
-    if "reached_exchange" in f:
-        parts.append(f"{f['reached_exchange']} reached Delta in a safe size.")
+    parts = [f"Your agent tried {plural(f['orders_checked'], 'order')}{when}: {outcomes}."]
+    if "would_reach_delta" in f:
+        parts.append(f"{f['would_reach_delta']} would reach Delta in a safe size.")
     if "volume_kept_usd" in f:
-        parts.append(f"Resizing kept ${f['volume_kept_usd']:,.0f} of volume that a plain reject would have dropped.")
+        parts.append(f"Resizing would keep ${f['volume_kept_usd']:,.0f} of volume that a plain reject would drop.")
     if "loss_prevented_inr" in f:
         parts.append(f"Worst-case loss avoided at the stress move: ₹{f['loss_prevented_inr']:,.0f}.")
     if "fills" in f:

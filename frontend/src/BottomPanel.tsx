@@ -7,13 +7,14 @@ import { cn } from '@/lib/utils'
 import type { AgentTrader } from './AgentPanel'
 import { api, coin, inr } from './api'
 import type { Impact as ImpactNumbers } from './narration'
+import { RequestBody } from './RequestBody'
 import type { Card, LogEntry, Projection, Source, Value } from './types'
 import { DecisionBadge, ErrorNote, Prose, SourceTag } from './ui'
 import { decidingRule, resultLine } from './verdict'
 
 export type LogState = { status: 'loading' | 'ready' | 'error'; entries: LogEntry[]; chain_ok: boolean; error?: string }
 export type BottomTab = 'log' | 'inbox' | 'impact'
-export type Explanation = { text: string; source: Source }
+export type Explanation = { text: string; source: Source; body?: Record<string, unknown> | null } // body: the order that would be sent
 
 const TABS: [BottomTab, string][] = [['log', 'Mandate log'], ['inbox', 'Agent inbox'], ['impact', 'Impact for Delta']]
 
@@ -71,7 +72,7 @@ function MandateLog({ log, onRetry, explanations }: { log: LogState; onRetry: ()
           <thead className="sticky top-0 bg-background text-xs text-muted-foreground">
             <tr>
               <th className={cn(TH, 'text-left')}>Time</th><th className={cn(TH, 'text-left')}>Contract</th><th className={cn(TH, 'text-left')}>Side</th>
-              <th className={cn(TH, 'text-right')}>Asked</th><th className={cn(TH, 'text-right')}>Sent</th><th className={cn(TH, 'text-right')}>Loss vs signing</th>
+              <th className={cn(TH, 'text-right')}>Asked</th><th className={cn(TH, 'text-right')}>Would send</th><th className={cn(TH, 'text-right')}>Loss vs signing</th>
               <th className={cn(TH, 'text-left')}>Verdict</th><th className={cn(TH, 'text-right')} title="Previous entry's hash, then this entry's">Hash chain</th>
             </tr>
           </thead>
@@ -86,7 +87,7 @@ function MandateLog({ log, onRetry, explanations }: { log: LogState; onRetry: ()
                   <td className={cn(TD, 'num text-right')}>{coin(e.asked_coin ?? e.coin ?? 0)}</td>
                   <td className={cn(TD, 'num text-right')}>{coin(e.sent_coin ?? e.coin ?? 0)}</td>
                   <td className={cn(TD, 'num text-right', blocked || Math.abs(d) < 0.5 ? 'text-muted-foreground' : d < 0 ? 'text-pass' : 'text-block')}>
-                    {blocked ? <span className="font-sans">nothing sent</span> : Math.abs(d) < 0.5 ? '₹0' : `${d < 0 ? '↓' : '↑'} ${inr(Math.abs(d))}`}</td>
+                    {blocked ? <span className="font-sans">nothing would be sent</span> : Math.abs(d) < 0.5 ? '₹0' : `${d < 0 ? '↓' : '↑'} ${inr(Math.abs(d))}`}</td>
                   <td className={TD}>{e.decision && <DecisionBadge decision={e.decision} />}</td>
                   <td className={cn(TD, 'num text-right text-xs')}>
                     <button type="button" aria-label={`Entry ${e.seq} details`} onClick={() => setSelected(e)} className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
@@ -105,6 +106,7 @@ function MandateLog({ log, onRetry, explanations }: { log: LogState; onRetry: ()
               <DialogDescription>Each entry stores the previous entry's hash, so an edit anywhere breaks the chain.</DialogDescription>
             </DialogHeader>
             {explanation && <p><Prose>{explanation.text}</Prose> <SourceTag source={explanation.source} /></p>}
+            {explanation?.body !== undefined && <RequestBody body={explanation.body} />}
             <dl className="flex min-w-0 flex-col gap-3">
               <div><dt className="text-xs text-muted-foreground">This entry</dt><dd className="num break-all">{selected.hash}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Previous entry</dt><dd className="num break-all text-muted-foreground">{selected.prev_hash}</dd></div>
@@ -218,7 +220,7 @@ function Impact({ version, usdInr, onImpact }: { version: number; usdInr: number
       <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="Orders checked" note={`${c.ALLOW} passed, ${c.RESIZE} resized, ${c.BLOCK} blocked`}>{value.orders_checked}</Stat>
         <Stat label="Volume kept" note="From resized orders. A plain reject keeps $0.">{usd(value.volume_kept_usd)}</Stat>
-        <Stat label="Loss prevented" note="Stress loss as asked, minus as sent" className="text-pass">{inr(value.loss_prevented_inr)}</Stat>
+        <Stat label="Loss prevented" note="Stress loss as asked, minus as it would be sent" className="text-pass">{inr(value.loss_prevented_inr)}</Stat>
         <Stat label="Fees kept" note={`${usd(value.volume_kept_usd)} × ${proj.fee_pct}% × ₹${usdInr} per $ (both assumed)`} className="text-brand">₹{feeInr.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</Stat>
       </dl>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t pt-3">
@@ -228,6 +230,7 @@ function Impact({ version, usdInr, onImpact }: { version: number; usdInr: number
         <NumInput label="Taker fee %" value={proj.fee_pct} onChange={(n) => setProj({ ...proj, fee_pct: n })} />
         <span className="lg:ml-auto">{pr ? <><span className="text-muted-foreground">Projected per day:</span> <Prose>{`${usd(pr.daily_volume_kept_usd)} volume, ${usd(pr.daily_fee_revenue_kept_usd)} fees kept`}</Prose></>
           : <span className="text-muted-foreground">Check an order to see a projection.</span>}</span>
+        {pr && <p className="w-full text-xs text-muted-foreground"><Prose>{`Illustration: extrapolated from this session's ${value.orders_checked} ${value.orders_checked === 1 ? 'order' : 'orders'} and the assumptions above`}</Prose></p>}
       </div>
     </div>
   )

@@ -1,6 +1,6 @@
 // The two bookends of a first visit: what this is, and what the tour just showed.
 import { Play } from 'lucide-react'
-import { useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Prose } from './ui'
@@ -30,10 +30,11 @@ export function Welcome({ open, onClose, onTour, canTour }: { open: boolean; onC
   )
 }
 
-export function EndCard({ open, points, onClose }: { open: boolean; points: string[]; onClose: () => void }) {
+export function EndCard({ open, points, onClose, notice }: { open: boolean; points: string[]; onClose: () => void; notice?: ReactNode }) {
+  const primary = useRef<HTMLButtonElement>(null)
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="gap-5 p-7 sm:max-w-xl">
+      <DialogContent className="gap-5 p-7 sm:max-w-xl" onOpenAutoFocus={(e) => { e.preventDefault(); primary.current?.focus() }}>
         <DialogTitle className="text-xl">What you just saw</DialogTitle>
         <DialogDescription asChild>
           <ul className="flex list-disc flex-col gap-2.5 pl-5 text-sm leading-relaxed text-foreground marker:text-brand">
@@ -41,7 +42,8 @@ export function EndCard({ open, points, onClose }: { open: boolean; points: stri
           </ul>
         </DialogDescription>
         <p className="rounded-md border border-brand/50 bg-brand/10 px-4 py-3 text-sm">Ships as a third API-key permission: <b className="text-brand">Trading under a mandate</b>.</p>
-        <Button size="lg" className="justify-self-start" onClick={onClose}>Now try it yourself</Button>
+        {notice}
+        <Button ref={primary} size="lg" className="justify-self-start" onClick={onClose}>Now try it yourself</Button>
       </DialogContent>
     </Dialog>
   )

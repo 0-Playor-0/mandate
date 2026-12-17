@@ -1,10 +1,12 @@
 // Delta's order ticket, with the mandate's live check right under the submit button.
+import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { optionLabel, usd } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { coin } from './api'
 import { OrderCheck } from './CheckStrip'
 import { toLegs } from './preview'
+import { RequestBody } from './RequestBody'
 import type { CheckResponse, OrderForm, PositionRow, Snapshot } from './types'
 import { Prose, SourceTag, SymbolSelect, type ChainState } from './ui'
 import { EMPTY_ORDER, type OrderState } from './useOrder'
@@ -12,8 +14,9 @@ import { EMPTY_ORDER, type OrderState } from './useOrder'
 const PCTS = [10, 25, 50, 75, 100]
 const HOUR = 3600_000
 
-export function OrderTicket({ order, specs, rows, chain, onRetryChain, last }: {
+export function OrderTicket({ order, specs, rows, chain, onRetryChain, last, notice }: {
   order: OrderState; specs: Record<string, Snapshot>; rows: PositionRow[]; chain: ChainState; onRetryChain: () => void; last: CheckResponse | null
+  notice?: ReactNode // shown above the ticket
 }) {
   const { form, set } = order
   const options = chain.chain?.expiries.flatMap((e) => e.options) ?? []
@@ -39,6 +42,7 @@ export function OrderTicket({ order, specs, rows, chain, onRetryChain, last }: {
 
   return (
     <form className="scroll-thin flex min-h-0 flex-col gap-3 border-l p-4 lg:overflow-y-auto" aria-label="Order ticket" onSubmit={(e) => { e.preventDefault(); order.submit() }}>
+      {notice}
       <div className="grid grid-cols-2 rounded-sm bg-[#101013] p-1" role="group" aria-label="Side">
         {([['buy', 'Long', 'border-pass bg-pass/20 text-pass'], ['sell', 'Short', 'border-block bg-block/20 text-block']] as const).map(([side, label, on]) => (
           <button key={side} type="button" aria-pressed={form.side === side} onClick={() => set({ side })}
@@ -96,6 +100,7 @@ export function OrderTicket({ order, specs, rows, chain, onRetryChain, last }: {
         {order.busy ? 'Checking…' : `${buy ? 'Long' : 'Short'} ${optionLabel(form.symbol)}`}
       </Button>
       <div data-demo="verdict"><OrderCheck order={order} /></div>
+      {order.decided && <RequestBody key={last?.log_entry.seq} body={order.decided.order_payload} />}
       {order.decided && last?.result === order.decided && (
         <p className="text-xs text-muted-foreground"><SourceTag source={last.explanation.source} /> <Prose>{last.explanation.text}</Prose></p>
       )}

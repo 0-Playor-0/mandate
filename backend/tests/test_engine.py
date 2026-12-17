@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from mandate.engine import (
     Card, CardState, EngineInputError, Leg, Order, Quote, Scenario,
-    apply_order, card_hash, check_order, largest_feasible, stress,
+    apply_order, card_hash, check_order, largest_feasible, option_move, stress,
 )
 
 NOW = datetime(2026, 12, 17, 22, 0, tzinfo=timezone.utc)
@@ -164,3 +164,23 @@ def test_largest_feasible_handles_interval_not_starting_at_zero():
     assert largest_feasible(100, lambda n: n <= 80, loss, 100) == 50
     assert largest_feasible(100, lambda n: n <= 45, loss, 100) == 45
     assert largest_feasible(100, lambda n: n <= 80, loss, -1) == 0
+
+
+# ---- option stress stays within what is possible ----
+
+def test_same_day_atm_short_call_loses_at_most_the_move():
+    atm = Quote(symbol="C-ATM", underlying="ETH", kind="call", contract_value=0.01, mark_price=3.0, spot_price=SPOT,
+                delta=0.5, gamma=0.05, strike=SPOT, product_id=9)  # hours from expiry: ½·gamma·dS² alone is over 3× the move
+    ds = SPOT * SC.shock_pct / 100
+    loss = stress([Leg(symbol="C-ATM", qty_coin=-5)], {"C-ATM": atm}, SC)["loss_inr"]
+    assert 0 < loss <= 5 * ds * SC.usd_inr + 1e-6
+
+
+@pytest.mark.parametrize("gamma", [0.0, 0.002, 0.05, 1.0])
+@pytest.mark.parametrize("kind,deltas", [("call", (0.0, 0.5, 1.0)), ("put", (0.0, -0.5, -1.0))])
+def test_option_move_never_leaves_its_bounds(kind, deltas, gamma):
+    for delta in deltas:
+        q = Quote(symbol="X", underlying="ETH", kind=kind, contract_value=0.01, mark_price=3.0, spot_price=SPOT, delta=delta, gamma=gamma, strike=SPOT)
+        for d in (-140.0, 0.0, 140.0):
+            limit = d if kind == "call" else -d
+            assert min(0.0, limit) <= option_move(q, d) <= max(0.0, limit)

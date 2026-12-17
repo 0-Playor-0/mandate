@@ -138,11 +138,27 @@ def test_explain_rejects_invented_numbers():
     assert out["source"] == "template" and out["text"].startswith("RESIZE: 1 → 0.35 ETH (35 contracts)")
 
 
+def test_facts_name_the_rule_that_set_the_size():
+    res = engine_result(Order(symbol="ETHUSD", side="sell", size=100))  # breaks R3 and R4 as asked; R4 stops contract 36
+    facts = explain_facts(res)
+    assert facts["deciding_rule"].startswith("R4 ") and facts["would_be_sent"] == "0.35 ETH (35 contracts)"
+    assert template_explanation(res).index("Size cap") < template_explanation(res).index("Hedge only")
+    assert explain_facts(engine_result(Order(symbol="ETHUSD", side="sell", size=10)))["deciding_rule"].startswith("none")
+
+
+@pytest.mark.parametrize("claim", ["0.35 ETH reached Delta.", "0.35 ETH was sent.", "Mandate cut it and 0.35 ETH were sent to Delta."])
+def test_explain_rejects_claims_that_an_order_was_placed(claim):
+    res = engine_result(Order(symbol="ETHUSD", side="sell", size=100))
+    assert run(Advisor(FakeGemini(claim)).explain(res))["source"] == "template"
+    ok = "Cut to 0.35 ETH by the size cap; that much would be sent."
+    assert run(Advisor(FakeGemini(ok)).explain(res)) == {"text": ok, "source": "ai"}
+
+
 def test_template_covers_every_decision():
     allow = engine_result(Order(symbol="ETHUSD", side="sell", size=70, reduce_only=True))
     block = engine_result(Order(symbol="ETHUSD", side="buy", size=10))
     assert template_explanation(allow).startswith("ALLOW: sell 0.7 ETH. Reduce-only exit")
-    assert template_explanation(block).startswith("BLOCK: nothing sent. Hedge only")
+    assert template_explanation(block).startswith("BLOCK: nothing would be sent. Hedge only")
     out = run(Advisor(None).explain(block))
     assert out["source"] == "template"
 
@@ -183,19 +199,19 @@ def brief_log(*orders):
 
 def test_brief_uses_ratios_names_the_asset_and_omits_zero_metrics():
     f = brief_log(("RESIZE", 1, 0.35, 0), ("BLOCK", 5, 0, 1))
-    assert f["reached_exchange"] == "1 of 2 orders" and f["resized"] == "1 of 2 orders"
-    assert f["orders"][0]["sent"] == "0.35 ETH" and "sent" not in f["orders"][1]
+    assert f["would_reach_delta"] == "1 of 2 orders" and f["resized"] == "1 of 2 orders"
+    assert f["orders"][0]["would_be_sent"] == "0.35 ETH" and "would_be_sent" not in f["orders"][1]
     assert "allowed" not in f and "fills" not in f
     text = template_brief(f)
-    assert "1 of 2 orders reached Delta" in text and "₹1,000" in text
+    assert "1 of 2 orders would reach Delta" in text and "₹1,000" in text
     assert not any(w in text.lower() for w in ("coin", "%", "overnight", "filled", "allowed"))
     assert numbers_supported(text, json.dumps(f))
 
 
 def test_brief_with_only_a_block_drops_every_zero():
     text = template_brief(brief_log(("BLOCK", 5, 0, 0)))
-    assert text.startswith("Your agent sent 1 order: 1 blocked.")
-    assert "reached" not in text and "$" not in text
+    assert text.startswith("Your agent tried 1 order: 1 blocked.")
+    assert "would reach" not in text and "$" not in text
 
 
 @pytest.mark.parametrize("hours,expected", [(6, False), (6.1, True)])

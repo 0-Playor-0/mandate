@@ -122,10 +122,20 @@ def uncovered_short_calls(legs: list[Leg], market: dict[str, Quote], underlying:
     return max(0.0, short_calls - cover)
 
 
+def option_move(q: Quote, d: float) -> float:
+    """USD change of one coin of option when the underlying moves by d: delta + ½·gamma·d².
+
+    Bounded by what is possible: a call can't gain more than the underlying rises or lose more than it falls,
+    and a put mirrors that. Without the bound, gamma near expiry gives impossible losses.
+    """
+    limit = d if q.kind == "call" else -d
+    return min(max(q.delta * d + 0.5 * q.gamma * d * d, min(0.0, limit)), max(0.0, limit))
+
+
 def stress(legs: list[Leg], market: dict[str, Quote], scenario: Scenario) -> dict:
     """Worst-case loss (INR) when each underlying moves ±shock_pct, summed over underlyings.
 
-    Perps are linear; options use delta + ½·gamma·dS² per coin (an approximation).
+    Perps are linear; options use delta + ½·gamma·dS² per coin, bounded (see option_move).
     """
     by_und: dict[str, dict] = {}
     for leg in legs:
@@ -136,7 +146,7 @@ def stress(legs: list[Leg], market: dict[str, Quote], scenario: Scenario) -> dic
             if q.kind == "perp":
                 u[move] += leg.qty_coin * d
             else:
-                u[move] += leg.qty_coin * (q.delta * d + 0.5 * q.gamma * d * d)
+                u[move] += leg.qty_coin * option_move(q, d)
         if q.kind == "put" and leg.qty_coin < 0:
             u["short_put_max_usd"] += -leg.qty_coin * (q.strike or 0.0)  # bounded: underlying → 0
 
@@ -374,3 +384,28 @@ def check_order(
 
     final = largest_feasible(n, lambda k: r3(k) and r4(k), added, card.max_added_loss_inr)
     return result("RESIZE" if final > 0 else "BLOCK", final, rules, new_risk=True)
+
+
+def deciding_rule(r: dict) -> dict | None:
+    """The rule that set the final size, from a check_order result; None if every rule passed.
+
+    An order can fail several rules as asked. For a resize, the one that counts is the one that stops one
+    more contract. Same logic as decidingRule in frontend/src/verdict.ts.
+    """
+    rules = {x["id"]: x for x in r["rules"]}
+    failed = {k: x for k, x in rules.items() if x["pass"] is False}
+    if r["decision"] == "ALLOW":
+        return rules["R0"] if rules["R0"]["pass"] else None
+    r5 = failed.get("R5")
+    if r["decision"] == "BLOCK":
+        return r5 if r5 and r5["numbers"].get("unbounded") else next(iter(failed.values()), None)
+    asked, n = r["original_size_contracts"], r["final_size_contracts"] + 1
+    r3, r4 = failed.get("R3"), failed.get("R4")
+    if r4 and r["used_coin_after"] + r["original_size_coin"] / asked > r4["numbers"]["max_order_coin"] * (1 + EPS):
+        return r4
+    if r3:
+        before, after = r3["numbers"]["net_before"], r3["numbers"]["net_after"]
+        net = before + (after - before) * n / asked
+        if not r5 or before * net < -EPS or abs(net) > abs(before) + EPS:
+            return r3
+    return r5 or rules["R0"]  # only an oversized exit is resized without a failed rule
