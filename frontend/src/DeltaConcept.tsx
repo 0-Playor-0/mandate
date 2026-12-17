@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { coin, inr } from './api'
 import type { LogState } from './Ledger'
 import { OrderCheck } from './CheckStrip'
-import { BudgetMeters } from './OrderPanel'
+import { BudgetMeters } from './BudgetMeters'
 import { RuleChips } from './PlanSteps'
 import { toLegs } from './preview'
 import type { Approved, CheckResponse, Snapshot } from './types'
@@ -267,7 +267,7 @@ function Ticket({ order: ctx, last, log, onEdit }: Omit<Props, 'onEditMandate'> 
           </Button>
           <OrderCheck order={order} />
           {ctx.approved
-            ? <BudgetMeters approved={ctx.approved} usedCoin={ctx.usedCoin} last={last?.result ?? null} compact />
+            ? <BudgetMeters approved={ctx.approved} usedCoin={ctx.usedCoin} last={last?.result ?? null} pending={order.pending} compact />
             : <button type="button" className={cn(LINK, 'self-start')} onClick={onEdit}>Create mandate</button>}
         </form>
       </div>

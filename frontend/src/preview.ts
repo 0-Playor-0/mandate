@@ -12,13 +12,22 @@ const EPS = 1e-9
 export interface PreviewLeg { symbol: string; qty: number }
 export type Market = Record<string, Snapshot>
 
+/** What the order would do to each budget, for the meters. */
+export interface OrderRisk {
+  askedCoin: number // counts against the size cap; 0 for reduce-only exits
+  addedNow: number // ₹ added loss of the position as it stands
+  addedAsked: number // ₹ added loss if the whole order filled
+  addedFinal: number | null // ₹ added loss at the allowed size, or null when blocked
+  uncovered: number // newly uncovered short calls, in coins
+}
+
 export type Preview =
   | { status: 'idle'; message: string }
   | { status: 'loading'; message: string }
   | { status: 'invalid'; message: string }
-  | { status: 'PASS'; asked: number; final: number; coin: number; underlying: string }
-  | { status: 'RESIZE'; asked: number; final: number; coin: number; underlying: string; reason: string }
-  | { status: 'BLOCK'; asked: number; final: 0; coin: number; underlying: string; reason: string }
+  | { status: 'PASS'; asked: number; final: number; coin: number; underlying: string; risk: OrderRisk }
+  | { status: 'RESIZE'; asked: number; final: number; coin: number; underlying: string; reason: string; risk: OrderRisk }
+  | { status: 'BLOCK'; asked: number; final: 0; coin: number; underlying: string; reason: string; risk: OrderRisk | null }
 
 const isPerp = (q: Snapshot) => q.contract_type === 'perpetual_futures'
 const isCall = (q: Snapshot) => q.contract_type === 'call_options'
@@ -136,9 +145,20 @@ export function previewCheck(i: CheckInput): Preview {
   const sign = i.side === 'buy' ? 1 : -1
   const held = legs.find((l) => l.symbol === symbol)?.qty ?? 0
 
-  const pass = (): Preview => ({ status: 'PASS', asked: n, final: n, coin: n * cv, underlying: und })
-  const block = (reason: string): Preview => ({ status: 'BLOCK', asked: n, final: 0, coin: 0, underlying: und, reason })
-  const resize = (final: number, reason: string): Preview => ({ status: 'RESIZE', asked: n, final, coin: final * cv, underlying: und, reason })
+  const after = (k: number) => applyOrder(legs, symbol, round(sign * k * cv, 12))
+  const added = (k: number) => stressInr(after(k), market, scenario) - i.baseline
+  const uncoveredBefore = round(uncoveredCalls(legs, market, und), 6)
+  const uncovered = uncoveredCalls(after(n), market, und)
+  const unbounded = !i.reduceOnly && uncovered > uncoveredBefore + EPS
+  const risk = (final: number): OrderRisk => ({
+    askedCoin: i.reduceOnly ? 0 : n * cv, addedNow: added(0), addedAsked: added(i.reduceOnly ? final : n),
+    addedFinal: final > 0 ? added(final) : null, uncovered: unbounded ? uncovered : 0,
+  })
+
+  const pass = (): Preview => ({ status: 'PASS', asked: n, final: n, coin: n * cv, underlying: und, risk: risk(n) })
+  // `measured` is false when the order can't count against this mandate at all (expired, other coin, nothing to reduce).
+  const block = (reason: string, measured = false): Preview => ({ status: 'BLOCK', asked: n, final: 0, coin: 0, underlying: und, reason, risk: measured ? risk(0) : null })
+  const resize = (final: number, reason: string): Preview => ({ status: 'RESIZE', asked: n, final, coin: final * cv, underlying: und, reason, risk: risk(final) })
 
   // R0
   if (i.reduceOnly) {
@@ -153,9 +173,7 @@ export function previewCheck(i: CheckInput): Preview {
   if (!card.allowed_underlyings.includes(und)) return block(`R2 · ${und} is not on this mandate (${card.allowed_underlyings.join(', ')} only)`)
 
   // R3-R5
-  const after = (k: number) => applyOrder(legs, symbol, round(sign * k * cv, 12))
   const before = round(netExposure(legs, market, und), 6)
-  const uncoveredBefore = round(uncoveredCalls(legs, market, und), 6)
   const r3 = (k: number) => {
     if (card.mode !== 'hedge_only') return true
     const na = netExposure(after(k), market, und)
@@ -163,11 +181,9 @@ export function previewCheck(i: CheckInput): Preview {
     return Math.abs(na) <= Math.abs(before) + EPS && !flips
   }
   const r4 = (k: number) => i.usedCoin + k * cv <= card.max_order_coin + EPS
-  const added = (k: number) => stressInr(after(k), market, scenario) - i.baseline
   const r5 = (k: number) => added(k) <= card.max_added_loss_inr + EPS
 
-  const uncovered = uncoveredCalls(after(n), market, und)
-  if (uncovered > uncoveredBefore + EPS) return block(`R5 · ${fmt(uncovered)} ${und} of short calls uncovered: no loss ceiling`)
+  if (unbounded) return block(`R5 · ${fmt(uncovered)} ${und} of short calls uncovered: no loss ceiling`, true)
   if (r3(n) && r4(n) && r5(n)) return pass()
 
   const r3Reason = `R3 · ${hedgeReason(before, netExposure(after(n), market, und), und)}`
@@ -180,7 +196,7 @@ export function previewCheck(i: CheckInput): Preview {
 
   const final = largestFeasible(n, (k) => r3(k) && r4(k), added, card.max_added_loss_inr)
   // Explain with the rule that stops one more contract, not just any rule the full order breaks.
-  return final > 0 ? resize(final, why(final + 1)) : block(r3(n) ? why(1) : r3Reason) // R3 first, as in the engine's rule order
+  return final > 0 ? resize(final, why(final + 1)) : block(r3(n) ? why(1) : r3Reason, true) // R3 first, as in the engine's rule order
 }
 
 /** Form text → what the strip should show. */

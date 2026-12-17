@@ -73,6 +73,8 @@ export function useOrder(p: OrderContext) {
   }
 
   return {
+    /** The budgets' view of the order being typed; null once the engine has decided it. */
+    pending: !decided && 'risk' in preview ? preview.risk : null,
     form, set, preview, decided, busy, error, canSubmit, submit, now,
     priceError: missingPrice && { symbol: missingPrice, message: p.specErrors[missingPrice], retry: () => p.ensureSpec(missingPrice) },
   }

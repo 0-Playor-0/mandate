@@ -3,9 +3,9 @@ import { useImperativeHandle, useState, type Ref } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 import { coin, inr, signed } from './api'
+import { BudgetMeters } from './BudgetMeters'
 import { OrderCheck, ruleDetail } from './CheckStrip'
 import type { Approved, CheckResponse, CheckResult, OrderForm, RiskState } from './types'
 import { DecisionBadge, Empty, ErrorNote, Field, Prose, StepHeading, SymbolSelect, type ChainState } from './ui'
@@ -126,7 +126,7 @@ export default function OrderPanel(p: Props) {
 
         <OrderCheck order={order} />
 
-        <BudgetMeters approved={p.approved} usedCoin={p.usedCoin} last={p.last?.result ?? null} />
+        <BudgetMeters approved={p.approved} usedCoin={p.usedCoin} last={p.last?.result ?? null} pending={order.pending} />
       </div>
 
       <div className="min-w-0 border-t pt-5 min-[100rem]:border-t-0 min-[100rem]:border-l min-[100rem]:pt-0 min-[100rem]:pl-6">
@@ -136,34 +136,6 @@ export default function OrderPanel(p: Props) {
           <Empty title="No decision yet">Submit an order to see the before and after risk, and how each rule voted.</Empty>
         )}
       </div>
-    </div>
-  )
-}
-
-function Meter({ label, used, cap, usedText, capText, note }: { label: string; used: number; cap: number; usedText: string; capText: string; note: string }) {
-  const pct = cap > 0 ? Math.min(100, Math.max(0, (used / cap) * 100)) : used > 0 ? 100 : 0
-  const tone = pct >= 100 ? '[&>div]:bg-block' : pct >= 75 ? '[&>div]:bg-resize' : '[&>div]:bg-brand'
-  return (
-    <div className="min-w-0">
-      <div className="mb-1.5 flex items-baseline justify-between gap-2">
-        <span className="font-medium">{label}</span>
-        <span className="num text-xs">{usedText} <span className="text-muted-foreground">/ {capText}</span></span>
-      </div>
-      <Progress value={pct} aria-label={label} className={cn('bg-muted', tone)} />
-      <p className="mt-1 text-xs text-muted-foreground"><Prose>{note}</Prose></p>
-    </div>
-  )
-}
-
-export function BudgetMeters({ approved: { card }, usedCoin, last, compact }: { approved: Approved; usedCoin: number; last: CheckResult | null; compact?: boolean }) {
-  const added = last?.added_loss_inr ?? 0
-  const und = card.allowed_underlyings[0]
-  return (
-    <div className={cn('grid gap-4', compact ? 'grid-cols-1 gap-2.5' : 'sm:grid-cols-2')}>
-      <Meter label="Loss budget used" used={added} cap={card.max_added_loss_inr} usedText={inr(Math.max(0, added))} capText={inr(card.max_added_loss_inr)}
-             note={!last ? 'No orders yet' : added < -0.5 ? `Risk is ${inr(-added)} lower than at signing` : `Added loss after the last order, at ±${last.scenario.shock_pct}%`} />
-      <Meter label="Size cap used" used={usedCoin} cap={card.max_order_coin} usedText={coin(usedCoin)} capText={`${coin(card.max_order_coin)} ${und}`}
-             note="Adds up across every order on this mandate" />
     </div>
   )
 }
