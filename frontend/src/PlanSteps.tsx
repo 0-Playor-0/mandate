@@ -1,6 +1,7 @@
 // Steps 1-3: describe the plan, answer the one question, review and sign the mandate.
 import { Plus, X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { motion } from 'motion/react'
+import { useEffect, useState, type ReactNode } from 'react'
 import DecryptedText from '@/components/react-bits/DecryptedText'
 import SpotlightCard from '@/components/react-bits/SpotlightCard'
 import { Button } from '@/components/ui/button'
@@ -8,6 +9,7 @@ import { istTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { coin, inr } from './api'
 import type { Approved, Card, Draft, PositionRow, Snapshot } from './types'
+import { HoldButton } from './HoldButton'
 import { DemoButton } from './useDemo'
 import { ErrorNote, Field, Prose, SourceTag, StepHeading, SymbolSelect, type ChainState } from './ui'
 
@@ -187,10 +189,30 @@ interface ReviewProps {
 
 const CARD_STYLE = { '--spotlight-card-surface': 'var(--panel)', '--spotlight-card-border': 'var(--input)', '--spotlight-card-shadow': 'none' } as React.CSSProperties
 
+const SEAL_MS = 500
+
+function Seal({ stamp }: { stamp: boolean }) {
+  return (
+    <motion.span className="inline-block rounded-sm border-2 border-pass px-2.5 py-0.5 text-sm font-bold tracking-widest text-pass"
+                 initial={stamp ? { opacity: 0, scale: 1.8, rotate: 4 } : false} animate={{ opacity: 1, scale: 1, rotate: -5 }}
+                 transition={{ duration: 0.3, ease: [0.2, 0.9, 0.3, 1] }}>
+      SIGNED
+    </motion.span>
+  )
+}
+
 export function ReviewStep({ draft, approved, edit, setEdit, busy, error, onSign, onTrade }: ReviewProps) {
   const card = draft?.card
   const signing = !!card && !!edit
   const valid = signing && Number(edit.size) > 0 && edit.budget.trim() !== '' && Number(edit.budget) >= 0
+  // Signing while on this screen stamps the seal first, then reveals the hash.
+  const [stamp, setStamp] = useState(signing)
+  if (signing && !stamp) setStamp(true)
+  const [showHash, setShowHash] = useState(!signing)
+  useEffect(() => {
+    const t = setTimeout(() => setShowHash(!signing), signing ? 0 : SEAL_MS)
+    return () => clearTimeout(t)
+  }, [signing])
   return (
     <div className="flex flex-col gap-6">
       <StepHeading title={signing ? 'Review the mandate, then sign it' : 'Mandate signed'}>
@@ -203,7 +225,7 @@ export function ReviewStep({ draft, approved, edit, setEdit, busy, error, onSign
         <div className="flex flex-col gap-5">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-base font-semibold">{signing ? (draft.source ? 'Draft mandate' : 'Edited mandate') : 'Your mandate'}</h2>
-            {signing ? draft.source && <SourceTag source={draft.source} /> : <span className="font-medium text-pass">Signed</span>}
+            {signing ? draft.source && <SourceTag source={draft.source} /> : <Seal stamp={stamp} />}
           </div>
           {signing
             ? <RuleChips card={card} edit={edit} setEdit={setEdit} defaults={new Set(draft.defaults_used ?? [])} />
@@ -214,7 +236,7 @@ export function ReviewStep({ draft, approved, edit, setEdit, busy, error, onSign
                 <dt className="mb-1 text-xs text-muted-foreground">Card hash (sha256)</dt>
                 <dd className="num text-sm break-all text-brand-2">
                   {/* Two halves so the 64 characters wrap cleanly: the component never breaks inside a word. */}
-                  {[approved.hash.slice(0, 32), approved.hash.slice(32)].map((half) => (
+                  {!showHash ? <span className="text-muted-foreground" aria-hidden="true">{'·'.repeat(64)}</span> : [approved.hash.slice(0, 32), approved.hash.slice(32)].map((half) => (
                     <DecryptedText key={half} text={half} animateOn="view" sequential speed={18} characters="0123456789abcdef"
                                    encryptedClassName="text-muted-foreground" parentClassName="max-w-full" />
                   ))}
@@ -232,7 +254,7 @@ export function ReviewStep({ draft, approved, edit, setEdit, busy, error, onSign
       {error && <ErrorNote>{error}</ErrorNote>}
       {signing ? (
         <div className="flex flex-wrap items-center gap-3">
-          <Button size="lg" disabled={!!busy || !valid} onClick={onSign}>{busy === 'approve' ? 'Signing…' : 'Sign mandate'}</Button>
+          <HoldButton label="Hold to sign" busyLabel="Signing…" busy={busy === 'approve'} disabled={!!busy || !valid} onConfirm={onSign} />
           <span className="text-muted-foreground">
             {!valid ? 'Enter a size above 0 and a budget of 0 or more.' : approved ? 'This replaces the mandate you signed earlier.' : ''}
           </span>
