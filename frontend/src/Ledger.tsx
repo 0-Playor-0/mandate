@@ -1,5 +1,6 @@
 // Right column: the hash-chained decision ledger and the morning brief.
 import { Newspaper } from 'lucide-react'
+import { motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import AnimatedList, { type AnimatedListEntry } from '@/components/react-bits/AnimatedList'
 import { Button } from '@/components/ui/button'
@@ -25,14 +26,20 @@ function RiskChange({ inr: x }: { inr: number }) {
   return <span className={x < 0 ? 'text-pass' : 'text-block'}>risk {x < 0 ? '↓' : '↑'} <span className="num">{inr(Math.abs(x))}</span></span>
 }
 
+const GENESIS = '0'.repeat(64) // the first entry has nothing before it
+
 function Row({ e }: { e: LogEntry }) {
   const check = e.kind === 'check'
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1">
+      {/* Rows mount once, when they arrive, so this fades out once. */}
+      <motion.span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[inherit] bg-brand/25" initial={{ opacity: 1 }} animate={{ opacity: 0 }} transition={{ duration: 1.4, ease: 'easeOut' }} />
+      {/* Newest first, so the entry this one is chained to sits just below. */}
+      {e.prev_hash !== GENESIS && <span aria-hidden="true" className="absolute top-full left-6 h-2.5 w-px bg-brand" />}
       <div className="flex items-center gap-2">
         {check ? <DecisionBadge decision={e.decision!} /> : <Badge variant="outline" className="border-brand-2/40 text-brand-2">FILLED</Badge>}
         <span className="num text-xs text-muted-foreground">#{e.seq} {istClock(e.time)}</span>
-        <span className="num ml-auto text-xs text-muted-foreground">{e.hash.slice(0, 8)}</span>
+        <span className="num ml-auto text-xs text-muted-foreground" title="Previous entry's hash → this entry's hash"><span className="font-sans">prev</span> {e.prev_hash.slice(0, 4)} → <span className="text-brand-2">{e.hash.slice(0, 4)}</span></span>
       </div>
       <p className="truncate text-sm">
         <Prose>{check
@@ -120,7 +127,7 @@ export default function Ledger({ log, explanations, version, onRetry, onDemo, de
           : (
             <div className="absolute inset-0">
               <AnimatedList
-                className="h-full" width="100%" maxHeight="100%" frame={false} radius={8} gap={6} animation="slide" animateOnce selectOnHover={false}
+                className="h-full" width="100%" maxHeight="100%" frame={false} radius={8} gap={10} animation="slide" animateOnce selectOnHover={false}
                 showGradients={false} accentColor="#8B7CFF" style={LIST_STYLE} items={items}
                 renderItem={(item) => {
                   const e = byHash.get(String((item as AnimatedListEntry).id))
