@@ -1,6 +1,6 @@
 // Autoplay demo that a room can follow: a visible cursor moves to each control, an orange ring marks it, and only
 // then is the real control clicked. Knows nothing about the page: mark any element with data-demo="some-id", write
-// a script of `say`, `click` and `hold` steps, and render <DemoStage view={demo.view} />. Any real click or key stops it.
+// a script of `say`, `click` and `hold` steps, and render <DemoStage view={demo.view} captionAbove="id" />. Any real click or key stops it.
 import { Play } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -82,7 +82,8 @@ export function useDemo(onError: (message: string) => void) {
     }
     const act = async (target: string, press: (el: HTMLElement) => Promise<void>) => {
       await until(() => usable(target))
-      find(target)!.scrollIntoView({ block: 'nearest' })
+      // On narrow pages everything scrolls together, so centre it to keep its result in view.
+      find(target)!.scrollIntoView({ block: window.innerWidth < 1024 ? 'center' : 'nearest' })
       patch({ target, pressing: false })
       await pause(MOVE_MS + DWELL_MS)
       await until(() => usable(target))
@@ -115,19 +116,26 @@ export function useDemo(onError: (message: string) => void) {
 }
 
 /** The cursor, the ring and the caption bar. Never takes clicks. */
-export function DemoStage({ view, className }: { view: DemoView | null; className?: string }) {
-  return view && <Stage view={view} className={className} />
+export function DemoStage({ view, captionAbove }: { view: DemoView | null; captionAbove: string }) {
+  return view && <Stage view={view} captionAbove={captionAbove} />
 }
 
-function Stage({ view: { caption, step, total, target, pressing }, className }: { view: DemoView; className?: string }) {
+/** The caption floats just above the element marked data-demo={captionAbove}, centred on it; at the top if that is off screen. */
+function Stage({ view: { caption, step, total, target, pressing }, captionAbove }: { view: DemoView; captionAbove: string }) {
   const cursor = useRef<HTMLDivElement>(null)
   const ring = useRef<HTMLDivElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
   // Follow the element itself: the page can reflow while the cursor is on it.
   useEffect(() => {
-    if (!target) return
     let frame = 0
     const follow = () => {
-      const r = find(target)?.getBoundingClientRect()
+      const a = find(captionAbove)?.getBoundingClientRect()
+      if (a && bar.current) {
+        const top = a.top - bar.current.offsetHeight - 10
+        const seen = top > 0 && a.top <= window.innerHeight
+        Object.assign(bar.current.style, { left: `${a.left}px`, width: `${a.width}px`, top: `${seen ? top : 8}px` })
+      }
+      const r = target && find(target)?.getBoundingClientRect()
       if (r && cursor.current && ring.current) {
         cursor.current.style.transform = `translate(${r.left + r.width * 0.6}px, ${r.top + r.height * 0.6}px)`
         Object.assign(ring.current.style, { left: `${r.left - 5}px`, top: `${r.top - 5}px`, width: `${r.width + 10}px`, height: `${r.height + 10}px` })
@@ -136,7 +144,7 @@ function Stage({ view: { caption, step, total, target, pressing }, className }: 
     }
     follow()
     return () => cancelAnimationFrame(frame)
-  }, [target])
+  }, [target, captionAbove])
 
   return (
     <div className="pointer-events-none fixed inset-0 z-[100]">
@@ -149,11 +157,11 @@ function Stage({ view: { caption, step, total, target, pressing }, className }: 
           <path d="M3 2l7.5 19 2.6-7.4L20.5 11z" fill="#fff" stroke="#18191e" strokeWidth="1.5" strokeLinejoin="round" />
         </svg>
       </div>
-      <div role="status" className={cn('absolute inset-x-0 top-8 flex justify-center px-4', className)}>
-        <p className="max-w-xl rounded-md border border-[#ef8f49] bg-background px-4 py-1.5 text-center text-base shadow-[0_4px_20px_#000]">
+      <div ref={bar} role="status" className="absolute flex justify-center px-4">
+        <p className="rounded-md border border-[#ef8f49] bg-background px-4 py-1.5 text-center text-base shadow-[0_4px_20px_#000]">
           {step > 0 && <><span className="font-semibold text-[#ef8f49]">Step {step}/{total}</span> <span className="text-muted-foreground">·</span> </>}
           <span className="font-medium"><Prose>{caption}</Prose></span>
-          <span className="block text-xs text-muted-foreground">Click or press any key to stop</span>
+          <span className="ml-3 text-xs whitespace-nowrap text-muted-foreground">Click or press any key to stop</span>
         </p>
       </div>
     </div>

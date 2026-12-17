@@ -8,9 +8,11 @@ import { cn } from '@/lib/utils'
 import { coin, inr } from './api'
 import { BudgetMeters } from './BudgetMeters'
 import { price } from './Chrome'
+import { decidingRule } from './CheckStrip'
+import { FlowPath } from './FlowPath'
 import { HoldButton } from './HoldButton'
 import type { OrderRisk } from './preview'
-import type { Approved, Card, CheckResult, Draft, PositionRow, Snapshot } from './types'
+import type { Approved, Card, CheckResponse, Draft, PositionRow, Snapshot } from './types'
 import { ErrorNote, Field, Prose, SourceTag, SymbolSelect, type ChainState } from './ui'
 
 export type PositionStatus = { kind: 'saving' | 'saved' | 'invalid' | 'error'; text: string }
@@ -38,6 +40,8 @@ interface FormProps {
   error: string | null
   /** Set when a mandate is already signed, so there is something to go back to. */
   onCancel?: () => void
+  /** Leaves room to scroll clear of the demo caption. */
+  demoing: boolean
 }
 
 const STEPS: [Step, string][] = [[1, 'Position and task'], [2, 'AI question'], [3, 'Rules and signature']]
@@ -54,8 +58,8 @@ export function CreateMandate(p: FormProps) {
         {p.onCancel ? <Button variant="ghost" size="sm" onClick={p.onCancel}>Cancel</Button>
           : <span className="text-muted-foreground">Your trading rules, enforced on every order your agent sends.</span>}
       </PanelHead>
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="mx-auto max-w-4xl rounded-md border bg-card">
+      <div className="scroll-thin min-h-0 flex-1 scroll-pb-16 overflow-y-auto p-4">
+        <div className={cn('mx-auto max-w-4xl rounded-md border bg-card', p.demoing && 'mb-12')}>
           <ol className="grid grid-cols-3 border-b">
             {STEPS.map(([n, title]) => {
               const done = n < p.step, on = n === p.step
@@ -192,15 +196,15 @@ function RulesAndSign({ draft, card, edit, setEdit, busy, error, onSign, onCance
 }
 
 const row = (id: string, k: string, v: ReactNode) => (
-  <div key={id} className="flex items-baseline gap-3 border-t py-2 first:border-t-0">
+  <div key={id} className="flex items-baseline gap-3 border-t py-1.5 first:border-t-0">
     <dt className="flex w-28 shrink-0 gap-2 text-muted-foreground"><span className="num text-xs leading-5 text-brand">{id}</span>{k}</dt>
     <dd className="min-w-0">{v}</dd>
   </div>
 )
 
-export function SignedMandate({ approved, usedCoin, last, pending, rows, specs, onEdit }: {
-  approved: Approved; usedCoin: number; last: CheckResult | null; pending: OrderRisk | null
-  rows: PositionRow[]; specs: Record<string, Snapshot>; onEdit: () => void
+export function SignedMandate({ approved, usedCoin, last, pending, rows, specs, onEdit, demoing }: {
+  approved: Approved; usedCoin: number; last: CheckResponse | null; pending: OrderRisk | null
+  rows: PositionRow[]; specs: Record<string, Snapshot>; onEdit: () => void; demoing: boolean
 }) {
   const now = useNow()
   const { card } = approved
@@ -211,8 +215,8 @@ export function SignedMandate({ approved, usedCoin, last, pending, rows, specs, 
       <PanelHead title={<span className="flex items-center gap-2.5">Your mandate <span className="flex items-center gap-1 rounded-sm bg-pass/15 px-2 py-0.5 text-xs font-medium text-pass"><Check className="size-3.5" aria-hidden="true" /> Signed</span></span>}>
         <Button variant="secondary" size="sm" onClick={onEdit}>Edit mandate</Button>
       </PanelHead>
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="grid gap-3 xl:grid-cols-2">
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className="grid gap-2.5 xl:grid-cols-2">
           <div className="rounded-md border bg-card px-4 py-1.5">
             <dl>
               {row('R1', 'Expires', <><Prose>{istTime(card.expires_at)}</Prose> {left ? <>(<span className="num text-brand">{left}</span> left)</> : <span className="text-block">(expired: only exits pass)</span>}</>)}
@@ -222,19 +226,31 @@ export function SignedMandate({ approved, usedCoin, last, pending, rows, specs, 
               {row('R5', 'Loss budget', <>Lose at most <span className="num">{inr(card.max_added_loss_inr)}</span> more than at signing</>)}
             </dl>
           </div>
-          <div className="flex flex-col justify-between gap-4 rounded-md border bg-card p-4">
-            <BudgetMeters approved={approved} usedCoin={usedCoin} last={last} pending={pending} compact />
-            <p className="text-xs text-muted-foreground">Card hash (sha256) <span className="num block break-all text-foreground">{approved.hash}</span></p>
+          <div className="flex flex-col justify-between gap-3 rounded-md border bg-card px-4 py-3">
+            <BudgetMeters approved={approved} usedCoin={usedCoin} last={last?.result ?? null} pending={pending} compact />
+            <p className="text-xs text-muted-foreground">Card hash (sha256) <span className="num block text-[11px] break-all text-foreground">{approved.hash}</span></p>
           </div>
         </div>
-        <div className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 rounded-md border bg-card px-4 py-2.5">
+        {/* On short screens the demo caption needs this row's space. */}
+        <div className={cn('mt-2.5 flex flex-wrap items-baseline gap-x-6 gap-y-1 rounded-md border bg-card px-4 py-2', demoing && 'lg:[@media(max-height:860px)]:hidden')}>
           <h3 className="text-muted-foreground">Position (simulated)</h3>
           {!rows.length ? <span>None</span> : rows.map((r, i) => (
             <span key={i}>{r.symbol} <span className={cn('num', r.side === 'long' ? 'text-pass' : 'text-block')}>{r.side === 'long' ? '+' : '−'}{r.size_coin}</span>
               {specs[r.symbol] && <span className="text-muted-foreground"> at mark <span className="num">{price(specs[r.symbol].mark_price)}</span></span>}</span>
           ))}
         </div>
+        <div className="mt-2.5 flex flex-col gap-2 rounded-md border bg-card px-4 py-2.5">
+          <FlowPath last={last} />
+          <p className="text-muted-foreground">
+            {!last ? 'No order checked yet. Each decision runs along this path.' : <LastDecision r={last.result} cap={card.max_order_coin} />}
+          </p>
+        </div>
       </div>
     </section>
   )
+}
+
+function LastDecision({ r, cap }: { r: CheckResponse['result']; cap: number }) {
+  const v = { ALLOW: ['PASS', 'text-pass'], RESIZE: ['RESIZE', 'text-resize'], BLOCK: ['BLOCK', 'text-block'] }[r.decision]
+  return <>Last decision: <span className={cn('font-semibold', v[1])}>{v[0]}</span> <span className="text-foreground"><Prose>{`· ${r.original_size_contracts} → ${r.final_size_contracts} · ${decidingRule(r, cap)}`}</Prose></span></>
 }

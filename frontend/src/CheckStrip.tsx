@@ -28,6 +28,29 @@ function blockReason(r: CheckResult): string {
   return rule ? `${rule.id} · ${ruleDetail(rule, r.underlying)}` : 'Blocked'
 }
 
+const RULE_NAME: Record<string, string> = { R0: 'reduce-only exit', R1: 'expiry', R2: 'coin', R3: 'hedge only', R4: 'size cap', R5: 'loss budget' }
+
+/** The rule that set the outcome. A resize can fail several rules as asked; the one that counts stops one more contract. */
+export function decidingRule(r: CheckResult, sizeCap: number): string {
+  const failed = (id: string) => r.rules.find((x) => x.id === id && x.pass === false)
+  const name = (id: string) => `${id} ${RULE_NAME[id] ?? ''}`.trim()
+  if (r.decision === 'ALLOW') return r.rules.some((x) => x.id === 'R0' && x.pass) ? name('R0') : 'all rules pass'
+  if (r.decision === 'BLOCK') {
+    if (failed('R5')?.numbers.unbounded === true) return 'R5 no loss ceiling'
+    const first = r.rules.find((x) => x.pass === false)
+    return first ? name(first.id) : 'blocked'
+  }
+  const next = r.final_size_contracts + 1, contract = r.original_size_coin / r.original_size_contracts
+  if (failed('R4') && r.used_coin_after + contract > sizeCap * (1 + 1e-9)) return name('R4')
+  const r3 = failed('R3')
+  if (r3) {
+    const before = Number(r3.numbers.net_before), after = Number(r3.numbers.net_after)
+    const net = before + ((after - before) * next) / r.original_size_contracts
+    if (!failed('R5') || before * net < -1e-9 || Math.abs(net) > Math.abs(before) + 1e-9) return name('R3')
+  }
+  return failed('R5') ? name('R5') : name('R0') // only an oversized exit is resized without a failed rule
+}
+
 /** What sits under a submit button: an error, or the check strip. */
 export function OrderCheck({ order: o }: { order: OrderState }) {
   if (o.error) return <ErrorNote onRetry={o.submit}>{o.error}</ErrorNote>

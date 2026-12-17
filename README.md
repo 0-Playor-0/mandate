@@ -4,9 +4,9 @@
 
 *Your trading rules, enforced on every order your agent sends.*
 
-Mandate is a pre-trade check for AI agents and bots on Delta Exchange. You sign a small set of limits; every order is then checked on Delta's live prices and gets **PASS, RESIZE or BLOCK**, with the reason. Live demo: the link is in the submission.
+Mandate is a pre-trade check for AI agents and bots on Delta Exchange. You sign a small set of limits; every order is then checked on Delta's live prices and gets **PASS, RESIZE or BLOCK**, with the reason. It is designed as an extension inside Delta's own UI (a concept, not a Delta product). Live demo: the link is in the submission.
 
-<img src="docs/trading-desk.png" width="49%" alt="Trading desk: an AI agent asks for 500 contracts and Mandate allows 35"> <img src="docs/inside-delta.png" width="49%" alt="Inside Delta concept: order ticket offering 35 lots instead of 70">
+<img src="docs/delta-skin/resize.png" width="49%" alt="Mandates page after signing: the agent asks for 100 contracts and Mandate allows 35"> <img src="docs/delta-skin/agent-inbox.png" width="49%" alt="Agent inbox: a scam message makes the AI ask for 500 contracts and Mandate blocks it">
 
 ## Why traders need this
 
@@ -26,27 +26,25 @@ Rules are **set** before the session, **signed** (sha256 hash), **enforced** on 
 - **Bot or AI-agent user:** gives the agent one task and a rupee budget, not a blank cheque.
 - **Trader after a loss:** limits signed while calm still hold when the urge is to double up.
 
-## What you can do in the app
+## What you see
 
-1. **Describe plan:** enter a position (simulated) and a task, e.g. "Hedge my ETH a bit till morning".
-2. **Answer one question**, only if the size is vague: 25%, 50% or 75% of your holding.
-3. **Review and hold to sign** rules R1–R5 as editable chips: ETH only, hedge only, at most 0.35 ETH, ₹5,000 added loss, expires 08:00 IST.
-4. **Trade under the mandate:** a live strip previews each order as you type. "Short 1 ETH" offers **Place 35 instead of 100** contracts; "Sell 5 ETH calls" is blocked, as 4.3 ETH would be uncovered.
-5. **Let the AI agent trade:** send a message, such as a fake "Delta support" alert, to a real Gemini agent that acts on its inbox. It picks the order itself; Mandate checks it like any other.
+One page, laid out like Delta's trade screen, under **AlgoHub → Mandates**. **▶ Run the demo** plays all of it in about a minute: a cursor clicks the real controls, step by step.
 
-**Run the 4-order demo** plays all of this by itself in about 40 seconds.
-
-The **ledger** opens each decision's hashes and writes a morning brief. **Delta ops view** shows the value to Delta. **Inside Delta (concept)** shows the same engine in a Delta-style API Keys page and order ticket.
+- **Mandate panel:** enter a position (simulated) and a task, e.g. "Hedge my ETH a bit till morning". If the size is vague, the AI asks one question: 25%, 50% or 75%. Check rules R1–R5 as editable chips (ETH only, hedge only, at most 0.35 ETH, ₹5,000 added loss, expires 08:00 IST), then **hold to sign**. The signed card shows budget meters, its hash, and each order's path from Agent to Mandate to Delta.
+- **Order ticket:** Delta's Long/Short ticket with a live check under the submit button. "Short 1 ETH" offers **Place 35 instead of 100** contracts; "Sell 5 ETH calls" is blocked, as 4.3 ETH would be uncovered.
+- **Mandate log:** every verdict in a hash-chained ledger, plus a morning brief.
+- **Agent inbox:** send a message, such as a fake "Delta support" alert, to a real Gemini agent that acts on its inbox. It picks the order itself; Mandate checks it like any other.
+- **Impact for Delta:** orders checked, volume kept, loss prevented and fees kept, with the assumptions shown.
 
 ## How Delta ships it
 
-Add a third API-key permission, **"Trading under a mandate"**, below Read Data and Trading. Orders from such a key pass this check before `POST /v2/orders`. It needs only existing endpoints for prices, specs and orders; the one new piece is enforcing the permission on Delta's side, so an agent can't go around it. See the **Inside Delta** tab.
+Add a third API-key permission, **"Trading under a mandate"**, below Read Data and Trading. Orders from such a key pass this check before `POST /v2/orders`. It needs only existing endpoints for prices, specs and orders; the one new piece is enforcing the permission on Delta's side, so an agent can't go around it.
 
 **Value, measured from the session's ledger:** share of orders that reached Delta safely, USD volume kept by resizing (a plain reject keeps $0), and worst-case loss prevented. A projection scales these by editable assumptions: 1,000 agent traders, 20 orders a day, 0.05% fee (assumed, not Delta's published rate).
 
 ## How it works
 
-One FastAPI service serves the API and the React app. `backend/mandate/engine.py` decides, with no AI. Stress loss is the worse of a ±10% move (editable): perps are linear, options use delta and gamma.
+One FastAPI service serves the API and the React app. `backend/mandate/engine.py` decides, with no AI. Stress loss is the worse of a ±10% move: perps are linear, options use delta and gamma.
 
 | Rule | Check |
 |---|---|

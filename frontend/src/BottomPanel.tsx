@@ -30,7 +30,7 @@ interface Props {
 export function BottomPanel(p: Props) {
   const checks = p.log.entries.filter((e) => e.kind === 'check').length
   return (
-    <section className="flex min-h-0 flex-col border-t lg:h-72 lg:shrink-0">
+    <section className="flex min-h-0 flex-col border-t lg:h-[min(18rem,28dvh)] lg:shrink-0" data-demo="bottom-panel">
       <div className="flex shrink-0 flex-wrap items-center gap-x-6 border-b px-4" role="tablist" aria-label="Mandate details">
         {TABS.map(([id, label]) => (
           <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={p.tab === id} aria-controls={`panel-${id}`} data-demo={`tab-${id}`} onClick={() => p.setTab(id)}

@@ -329,11 +329,11 @@ function Desk({ onReset }: { onReset: () => void }) {
       <main className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-h-0 min-w-0 flex-col">
           {signed ? (
-            <SignedMandate approved={approved} usedCoin={usedCoin} last={last?.result ?? null} pending={order.pending} rows={rows} specs={specs} onEdit={editMandate} />
+            <SignedMandate approved={approved} usedCoin={usedCoin} last={last} pending={order.pending} rows={rows} specs={specs} onEdit={editMandate} demoing={demo.running} />
           ) : (
             <CreateMandate step={step} setStep={(s) => { setError(null); setStep(s) }} rows={rows} setRows={setRows} status={position} onRetryPosition={() => setPositionAttempt((n) => n + 1)}
                            specs={specs} chain={chain} text={text} setText={setText} draft={draft} onDraft={runDraft} edit={edit} setEdit={setEdit} onSign={sign}
-                           busy={busy} error={error} onCancel={approved ? cancelEdit : undefined} />
+                           busy={busy} error={error} onCancel={approved ? cancelEdit : undefined} demoing={demo.running} />
           )}
           <BottomPanel tab={bottom} setTab={setBottom} log={log} onRetryLog={refreshLog} explanations={explanations} trader={trader} canTrade={!!approved} usdInr={scenario.usd_inr}
                        cvOf={(s) => specs[s]?.contract_value ?? options?.find((o) => o.symbol === s)?.contract_value} />
@@ -341,7 +341,7 @@ function Desk({ onReset }: { onReset: () => void }) {
         <OrderTicket order={order} specs={specs} rows={rows} chain={chain} onRetryChain={loadChain} last={last} />
       </main>
       <ConnectionBar health={health} shock={scenario.shock_pct} usdInr={scenario.usd_inr} />
-      <DemoStage view={demo.view} />
+      <DemoStage view={demo.view} captionAbove="bottom-panel" />
     </div>
   )
 }
