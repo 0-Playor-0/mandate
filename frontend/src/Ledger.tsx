@@ -39,7 +39,7 @@ function Row({ e }: { e: LogEntry }) {
           : `${e.side} ${coin(e.coin!)} ${e.symbol} (order #${e.fill_of})`}</Prose>
       </p>
       <p className="truncate text-xs text-muted-foreground">
-        {check ? <>{e.symbol}{e.reduce_only ? ', reduce-only' : ''} · <RiskChange inr={e.added_loss_inr!} /></> : 'position updated'}
+        {check ? <>{e.symbol}{e.reduce_only ? ', reduce-only' : ''} · {e.decision === 'BLOCK' ? 'nothing sent' : <RiskChange inr={e.added_loss_inr!} />}</> : 'position updated'}
       </p>
     </div>
   )

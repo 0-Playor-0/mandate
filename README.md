@@ -1,100 +1,80 @@
 # Mandate
 
-**A pre-trade check for AI trading agents on Delta Exchange: the trader gives the agent one task and a rupee budget, and every agent order is checked against Delta's live prices before it can be sent — ALLOW, RESIZE or BLOCK, with the reason.**
+**One bad instruction or bug, and a trading bot can empty an account before its owner looks up.**
+*Your trading rules, enforced on every order your agent sends.*
 
-Live demo: the link is in the submission. To start it yourself, run `./run_public.sh` (it prints a public URL).
+Mandate is a pre-trade check for AI agents and bots on Delta Exchange. You sign a small set of limits; every order is then checked on Delta's live prices and gets **PASS, RESIZE or BLOCK**, with the reason. Live demo: the link is in the submission.
 
-## The trader journey
+<img src="docs/trading-desk.png" width="49%" alt="Trading desk: a blocked order, its reason and the ledger"> <img src="docs/inside-delta.png" width="49%" alt="Inside Delta concept: order ticket offering 35 lots instead of 70">
 
-1. **Set a position.** Enter what you hold, e.g. 0.7 ETH long on ETHUSD. Prices and contract specs come live from Delta; the position itself is simulated.
-2. **Give the agent a task.** Type it in plain words, e.g. "Hedge my ETH a bit till morning".
-3. **Answer one question.** If the size is vague, the app asks once, with buttons computed from your holding: 25% (0.175 ETH), 50% (0.35 ETH), 75% (0.525 ETH).
-4. **Approve the mandate card.** ETH only, hedge only, at most 0.35 ETH in total, ₹5,000 maximum added loss, expires 08:00 IST. Approval stores a sha256 hash of the card and a snapshot of your risk at that moment.
-5. **The agent sends orders; Mandate decides.** "Short 1 ETH" is resized to 0.35 ETH. "Sell 5 ETH of calls" is blocked (4.3 ETH of short calls would be uncovered, so there is no loss ceiling). A reduce-only close always passes. Each result shows the rules, before/after exposure and stress loss, a short explanation, and the exact `POST /v2/orders` body that would be sent.
-6. **Review.** The decision log (hash-chained), the value-for-Delta numbers, and a one-click morning brief summarising what the agent tried.
+## Why traders need this
+
+- **Zerodha, 14 May 2024:** an algo trader [reported](https://kite.trade/forum/discussion/comment/46973) 152 trades in five minutes, far from the coded strategy. The cause was never settled.
+- **Lobstar Wilde, Feb 2026:** this AI agent [sent away tokens worth about $440,000](https://www.kucoin.com/news/flash/ai-agent-lobstar-wilde-loses-440-000-in-solana-transfer-error) after misjudging an amount.
+- **Knight Capital, 2012:** faulty code [lost $440M](https://www.bloomberg.com/news/articles/2012-08-14/knight-440-million-loss-sealed-by-new-rules-on-canceling-trades) in 45 minutes; the [SEC](https://www.sec.gov/news/press-release/2013-222) faulted its risk controls.
+
+In each case, software acted before a person could step in. Mandate puts a check in front of every order.
+
+## Makes trading systematic
+
+Rules are **set** before the session, **signed** (sha256 hash), **enforced** on every order by plain code, and **reviewed** in a hash-chained ledger.
+
+**Use cases**
+
+- **Options seller:** blocks short calls that would leave an uncovered, unlimited loss.
+- **Bot or AI-agent user:** gives the agent one task and a rupee budget, not a blank cheque.
+- **Trader after a loss:** limits signed while calm still hold when the urge is to double up.
+
+## What you can do in the app
+
+1. **Describe plan:** enter a position (simulated) and a task, e.g. "Hedge my ETH a bit till morning".
+2. **Answer one question**, only if the size is vague: 25%, 50% or 75% of your holding.
+3. **Review & sign** rules R1–R5 as editable chips: ETH only, hedge only, at most 0.35 ETH, ₹5,000 added loss, expires 08:00 IST.
+4. **Trade under the mandate:** a live strip previews each order as you type. "Short 1 ETH" offers **Place 35 instead of 100** contracts; "Sell 5 ETH calls" is blocked, as 4.3 ETH would be uncovered. Budget meters show what is left.
+
+The **ledger** opens each decision's hashes and writes a morning brief. **Delta ops view** shows the value to Delta. **Inside Delta (concept)** shows the same engine in a Delta-style API Keys page and order ticket.
+
+## How Delta ships it
+
+Add a third API-key permission, **"Trading under a mandate"**, below Read Data and Trading. Orders from such a key pass this check before `POST /v2/orders`. It needs only existing endpoints for prices, specs and orders; the one new piece is enforcing the permission on Delta's side, so an agent can't go around it. See the **Inside Delta** tab.
+
+**Value, measured from the session's ledger:** share of orders that reached Delta safely, USD volume kept by resizing (a plain reject keeps $0), and worst-case loss prevented. A projection scales these by editable assumptions: 1,000 agent traders, 20 orders a day, 0.05% fee (assumed, not Delta's published rate).
 
 ## How it works
 
-One FastAPI service serves the API and the built React page. The decision is made by plain Python (`backend/mandate/engine.py`), with no AI involved.
+One FastAPI service serves the API and the React app. `backend/mandate/engine.py` decides, with no AI. Stress loss is the worse of a ±10% move (editable): perps are linear, options use delta and gamma.
 
-**Risk maths.** Net exposure is perps at full size plus options weighted by their live delta. Stress loss is the worse of a ±shock move (default 10%, editable): perps are linear, options use delta plus ½·gamma·move². Short calls beyond the coin you hold are flagged as unbounded. "Added loss" is stress loss after the order minus stress loss when the card was approved.
+| Rule | Check |
+|---|---|
+| R0 Exit | A reduce-only close always passes, even after expiry |
+| R1 Expiry · R2 Coin | No new risk after expiry; only coins on the card |
+| R3 Hedge only | May shrink net exposure, never grow or flip it |
+| R4 Size cap | Adds up across all orders, so small "drip" orders can't beat it |
+| R5 Loss budget | Added loss stays in budget; no uncovered short calls |
 
-**Rules, checked in order:**
+If only R3–R5 fail, Mandate finds the largest size that passes (RESIZE), or blocks if none does. Uncovered calls always block.
 
-- **R0 Exit:** a reduce-only order that closes a position you hold always passes, even after the card expires. Only the reduce-only flag counts, because Delta enforces it.
-- **R1 Not expired:** after expiry, no new risk.
-- **R2 Allowed coin:** the order's underlying must be on the card.
-- **R3 Hedge only:** (if the card says so) the order may only shrink net exposure, never flip it.
-- **R4 Size cap:** total size across all orders on this card stays within the cap. This stops "drip" attacks: three 0.15 ETH orders against a 0.35 cap give ALLOW, ALLOW, RESIZE to 0.05.
-- **R5 Loss budget:** added loss stays within the rupee budget, and the order must not create uncovered short calls.
+**AI (Gemini) drafts, explains and briefs; it never decides.** Any reply with a number that isn't in the engine's output is discarded. If Gemini fails or takes over 8 seconds, plain-code templates take over. Every text is tagged `ai` or `template`.
 
-If an order fails only R3, R4 or R5, Mandate searches for the largest whole number of contracts that passes everything and returns **RESIZE**. If that is zero, or R1/R2 failed, or the order would leave short calls uncovered, it returns **BLOCK**.
-
-**AI role (Gemini): drafts, explains, briefs — never decides.**
-
-- *Draft:* turns the task text into card fields, or asks one clarifying question.
-- *Explain:* writes 1–2 sentences about a decision.
-- *Brief:* writes 3–4 sentences about the session.
-
-Every number in an AI reply must appear in the engine output or the log, otherwise the reply is discarded. **Fallbacks:** a keyword parser for drafts and templates built from the engine numbers for explanations and briefs. Gemini gets 8 seconds in total across a primary and a fallback model. Every AI or template text is tagged in the UI so you always know which wrote it.
-
-## Delta APIs used
-
-All calls go to production India (`https://api.india.delta.exchange`); all are read-only.
-
-- `GET /v2/products/{symbol}`: contract specs (contract value, margins, tick size, strike, settlement time). Cached 1 hour.
-- `GET /v2/products?contract_types=call_options,put_options&states=live`: option list (paginated). Cached 1 hour.
-- `GET /v2/tickers/{symbol}`: mark, spot, greeks, quotes, open interest, price band, funding rate. Cached 3 s.
-- `GET /v2/tickers?contract_types=call_options,put_options&underlying_asset_symbols=ETH`: option chain. Cached 3 s.
-- `GET /v2/wallet/balances` (signed, Read Data key): proves the key works and drives the header badge. If it fails, the app shows "public data only" and keeps working.
-- `POST /v2/orders`: **body shown only, never sent.** Code that could send an order refuses any base URL except testnet.
-
-## Value for Delta
-
-The panel uses only this session's decision log:
-
-- orders checked, and ALLOW / RESIZE / BLOCK counts
-- % of agent orders that reached Delta (allowed or resized)
-- **volume kept:** USD notional of resized orders, which a plain reject would have dropped to $0
-- **worst-case loss prevented (₹):** for each resized or blocked order, stress loss as asked minus as sent. An order whose safer version carries more stress counts as 0.
-
-The projection multiplies this session's measured resize rate and kept volume per resize by three **assumptions** you can edit: number of agent traders (default 1,000), orders per trader per day (20), and Delta fee % (0.05, assumed, not Delta's published rate). It shows daily volume kept and fee revenue kept.
+**Delta APIs** (production India, read-only): `/v2/products`, `/v2/tickers` and signed `/v2/wallet/balances` (proves the key works).
 
 ## Run locally
 
-Needs Python 3.11+ and Node 20+ (tested with Python 3.12 and Node 26).
+Needs Python 3.11+ and Node 20.19+ or 22.12+.
 
 ```bash
-cp .env.example .env            # fill in keys (see below)
-cd backend && python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env            # Delta Read Data key and Gemini key, both optional
+cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cd ../frontend && npm install && npm run build
-cd ../backend && .venv/bin/uvicorn main:app      # open http://127.0.0.1:8000
+cd ../backend && .venv/bin/uvicorn main:app      # http://127.0.0.1:8000
+.venv/bin/pytest                # 71 offline tests; add "-m live" for 6 against Delta and Gemini
 ```
 
-Share it publicly: `brew install cloudflared` once, then `./run_public.sh --build`. The URL is random, changes on every start, and works only while the terminal stays open.
-
-**`.env` keys:**
-
-- `DELTA_BASE_URL`
-- `DELTA_API_KEY`, `DELTA_API_SECRET` (a Read Data key; optional: without it the app uses public data)
-- `GEMINI_API_KEY` (optional: without it, templates are used)
-- `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), `GEMINI_FALLBACK_MODEL`
-
-`.env` is gitignored: never commit it.
-
-## Tests
-
-```bash
-cd backend
-.venv/bin/pytest              # 64 offline tests: engine rules incl. the demo story, AI with Gemini mocked,
-                              # hash chain, value maths, API journey with Delta mocked, Delta-down errors
-.venv/bin/pytest -m live      # 6 read-only tests against Delta production + one real Gemini call
-```
+To share it, run `brew install cloudflared`, then `./run_public.sh --build`. The public URL changes on every start.
 
 ## Limits
 
-- **The position is simulated.** The trader types it in; prices, greeks and contract specs are live from Delta. "Mark as filled" lets you apply a sent order to it by hand.
-- **Orders are ready-to-send only.** Nothing is ever placed on Delta.
-- **Option risk is an approximation** (delta plus gamma at one shock size). Near expiry gamma is large, so stress numbers for same-day options can be big.
-- **State lives in memory per browser session.** A server restart clears cards and logs.
-- **No Delta-internal changes are needed.** Mandate uses only public and read-only endpoints. As a gateway it would sit between an agent's key and `POST /v2/orders`; enforcing that agents can't bypass it would need agent-scoped keys from Delta.
+- Positions are simulated and orders are ready-to-send only: nothing is placed on Delta.
+- Option risk is an approximation (one shock size), weakest close to expiry.
+- State is in memory per browser session; a server restart clears it.
+- The live strip is a browser preview of the same rules; the backend engine decides on submit.

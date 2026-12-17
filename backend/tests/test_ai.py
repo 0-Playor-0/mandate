@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from mandate.ai import IST, Advisor, brief_facts, numbers_supported, parse_task, template_brief, template_explanation
+from mandate.ai import IST, Advisor, brief_facts, explain_facts, numbers_supported, parse_task, template_brief, template_explanation
 from mandate.engine import Card, CardState, Leg, Order, Quote, Scenario, check_order, stress
 
 NOW = datetime(2026, 12, 17, 22, 0, tzinfo=IST)  # 10 pm IST
@@ -154,6 +154,19 @@ def test_parser_fills_fields_gemini_left_empty():
     assert out["source"] == "ai"
     assert datetime.fromisoformat(out["card"]["expires_at"]) == datetime(2026, 12, 18, 8, 0, tzinfo=IST)
     assert out["card"]["max_added_loss_inr"] == 4000 and out["defaults_used"] == []
+
+
+@pytest.mark.parametrize("side,size,expect", [
+    ("sell", 100, "flip your exposure, long 0.7 ETH → short 0.3 ETH"),
+    ("buy", 50, "increase your exposure, long 0.7 ETH → long 1.2 ETH"),
+])
+def test_explanation_names_the_asset_in_plain_numbers(side, size, expect):
+    res = engine_result(Order(symbol="ETHUSD", side=side, size=size))
+    facts, text = json.dumps(explain_facts(res), ensure_ascii=False), template_explanation(res)
+    for s in (facts, text):
+        assert expect in s
+        assert "coin" not in s and "0.7000" not in s and "-0.3" not in s
+    assert numbers_supported(text, facts)
 
 
 # ---- morning brief ------------------------------------------------------------------

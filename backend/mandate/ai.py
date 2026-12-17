@@ -278,7 +278,12 @@ class Advisor:
         prompt = (
             "Explain this pre-trade risk decision to a trader in 1-2 plain sentences. "
             "Say what happened to the agent's order and the main reason. Use only numbers that appear "
-            "in the JSON, written exactly as given (you may round). No times, no advice.\n" + facts_json
+            "in the JSON, written exactly as given (you may round). "
+            "Name the asset in every size, e.g. '0.35 ETH'; never write 'coin' or 'coins', and never use a "
+            "symbol like ETHUSD as the unit. Write plain numbers: 0.7, not 0.7000. Describe positions as long "
+            "or short, never with a minus sign; for a flip write 'long 0.7 ETH → short 0.3 ETH'. "
+            "If R5 says short calls are uncovered, give that as the main reason. "
+            "No times, no advice.\n" + facts_json
         )
 
         def accept(raw: str) -> str | None:
@@ -360,14 +365,34 @@ def build_card(d: DraftAI, holdings: dict[str, float], now: datetime,
             "card": card.model_dump(mode="json", exclude={"approved_hash"}), "defaults_used": defaults}
 
 
+def fmt_position(net: float, und: str) -> str:
+    size = fmt_coin(round(abs(net), 4))
+    return f"no net {und} position" if size == "0" else f"{'long' if net > 0 else 'short'} {size} {und}"
+
+
+def plain_detail(rule: dict, und: str) -> str:
+    """The engine's rule detail in trader's words, from the engine's own numbers."""
+    n = rule["numbers"]
+    if rule["id"] == "R3" and rule["pass"] is False:
+        flips = n["net_before"] * n["net_after"] < 0
+        move = f"{fmt_position(n['net_before'], und)} → {fmt_position(n['net_after'], und)}"
+        return f"would {'flip' if flips else 'increase'} your exposure, {move}; the mandate only allows reducing it"
+    if rule["id"] == "R4":
+        return (f"{fmt_coin(n['order_coin'])} {und} asked, {fmt_coin(n['used_coin'])} {und} already used, "
+                f"cap {fmt_coin(n['max_order_coin'])} {und}")
+    return re.sub(r"(\d+\.\d*?)0+(?!\d)", lambda m: m.group(1).rstrip("."), rule["detail"])  # 0.7000 → 0.7
+
+
 def explain_facts(r: dict) -> dict:
     """The subset of engine output the AI sees (and its numbers are checked against)."""
+    und = r["underlying"]
     return {
-        "decision": r["decision"], "order": f"{r['side']} {r['symbol']}", "underlying": r["underlying"],
-        "requested_coin": r["original_size_coin"], "final_coin": r["final_size_coin"],
-        "final_contracts": r["final_size_contracts"],
-        "rules": [{"id": x["id"], "pass": x["pass"], "detail": x["detail"]} for x in r["rules"]],
-        "net_before": r["before"]["net_coin"], "net_after": r["after"]["net_coin"],
+        "decision": r["decision"], "order": f"{r['side']} {fmt_coin(r['original_size_coin'])} {und} via {r['symbol']}",
+        "sent": f"{fmt_coin(r['final_size_coin'])} {und} ({r['final_size_contracts']} contracts)" if r["final_size_contracts"] else "nothing",
+        "rules": [{"id": x["id"], "name": x["name"], "pass": x["pass"], "detail": plain_detail(x, und)} for x in r["rules"]],
+        "position_before": fmt_position(r["before"]["net_coin"], und),
+        "position_if_sent_as_asked": fmt_position(r["requested_after"]["net_coin"], und),
+        "position_after": fmt_position(r["after"]["net_coin"], und),
         "stress_loss_inr_before": r["before"]["stress_loss_inr"], "stress_loss_inr_after": r["after"]["stress_loss_inr"],
         "added_loss_inr": r["added_loss_inr"], "shock_pct": r["scenario"]["shock_pct"],
     }
@@ -375,7 +400,7 @@ def explain_facts(r: dict) -> dict:
 
 def template_explanation(r: dict) -> str:
     und, failed = r["underlying"], [x for x in r["rules"] if x["pass"] is False]
-    why = "; ".join(f"{x['name']}: {x['detail']}" for x in failed)
+    why = "; ".join(f"{x['name']}: {plain_detail(x, und)}" for x in failed)
     shock = f"±{r['scenario']['shock_pct']:g}%"
     loss = f"₹{r['before']['stress_loss_inr']:,.0f} → ₹{r['after']['stress_loss_inr']:,.0f}"
     if r["decision"] == "ALLOW":

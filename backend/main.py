@@ -301,6 +301,16 @@ def reset(request: Request, sid: SessionHeader) -> dict:
     return session_view(request.app.state.sessions.reset(sid))
 
 
+class Frontend(StaticFiles):
+    """index.html is revalidated on every load so a rebuild shows at once; hashed assets stay cacheable."""
+
+    def file_response(self, full_path, *args, **kwargs):
+        response = super().file_response(full_path, *args, **kwargs)
+        if Path(full_path).name == "index.html":
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 # Mounted last so /api routes take precedence.
 if DIST.is_dir():
-    app.mount("/", StaticFiles(directory=DIST, html=True), name="frontend")
+    app.mount("/", Frontend(directory=DIST, html=True), name="frontend")
