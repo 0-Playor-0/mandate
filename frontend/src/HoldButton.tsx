@@ -6,7 +6,7 @@ import { reducedMotion } from '@/lib/hooks'
 
 const HOLD_S = 1
 
-export function HoldButton({ label, busyLabel, busy, disabled, onConfirm }: { label: string; busyLabel: string; busy: boolean; disabled: boolean; onConfirm: () => void }) {
+export function HoldButton({ label, busyLabel, busy, disabled, onConfirm, demoId }: { label: string; busyLabel: string; busy: boolean; disabled: boolean; onConfirm: () => void; demoId?: string }) {
   const ring = useMotionValue(0)
   const run = useRef<AnimationPlaybackControls | null>(null)
   const [holding, setHolding] = useState(false)
@@ -39,7 +39,7 @@ export function HoldButton({ label, busyLabel, busy, disabled, onConfirm }: { la
   const isKey = (e: KeyboardEvent) => e.key === ' ' || e.key === 'Enter'
   return (
     <Button
-      type="button" size="lg" disabled={disabled} className="touch-none select-none"
+      type="button" size="lg" data-demo={demoId} disabled={disabled} className="touch-none select-none"
       onPointerDown={(e) => { if (e.button === 0) start() }} onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel}
       onContextMenu={(e) => e.preventDefault()} onBlur={cancel}
       onKeyDown={(e) => { if (isKey(e)) { e.preventDefault(); if (!e.repeat) start() } }}

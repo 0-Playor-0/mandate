@@ -53,6 +53,8 @@ export interface Snapshot {
   funding_rate: number | null
   tick_size: number | null
   quotes: { best_bid: number | null; best_ask: number | null }
+  oi: number | null
+  price_band: { lower: number | null; upper: number | null }
   greeks: { delta: number | null; gamma: number | null } | null
 }
 

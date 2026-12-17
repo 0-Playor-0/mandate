@@ -1,12 +1,10 @@
 // One agent order: form state, live preview, and submission to the engine.
-// Shared by the trading desk and the "Inside Delta" ticket so both run the same logic.
+// Used by the ticket, the agent's inbox and the demo, so all three run the same logic.
 import { useState } from 'react'
-import { toast } from 'sonner'
 import { useNow } from '@/lib/hooks'
 import { api } from './api'
 import { previewForm, type Preview } from './preview'
 import type { Approved, CheckResponse, CheckResult, OrderForm, PositionRow, Scenario, Snapshot } from './types'
-import { DecisionBadge, Prose, SourceTag } from './ui'
 
 export interface OrderContext {
   specs: Record<string, Snapshot>
@@ -63,10 +61,6 @@ export function useOrder(p: OrderContext) {
       const r = await api<CheckResponse>('/api/order/check', 'POST', { order, scenario: p.scenario })
       setAnswer({ key: keyOf(f, p.scenario), approved, result: r.result })
       p.onChecked(r)
-      toast(
-        <span className="flex items-center gap-2"><DecisionBadge decision={r.result.decision} /> <SourceTag source={r.explanation.source} /></span>,
-        { description: <Prose>{r.explanation.text}</Prose>, duration: 12_000 },
-      )
       return r.result
     } catch (e) {
       setAnswer(null) // don't leave an older decision next to the error

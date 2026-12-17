@@ -1,44 +1,27 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
-@import "@fontsource-variable/jetbrains-mono";
 
 @custom-variant dark (&:is(.dark *));
 
-/* Mandate tokens. Dark only. */
+/* Delta's palette, from reference screenshots. Dark only. */
 :root {
-  --bg: #0a0f1c;
-  --panel: #111827;
-  --line: #1f2937;
-  --text: #e5e7eb;
-  --muted-text: #9ca3af;
-  --brand: #8b7cff;
-  --brand-2: #22d3ee;
-  --pass: #16c784;
+  --bg: #18191e;
+  --panel: #22242b;
+  --field: #2e3039;
+  --line: #101013;
+  --text: #ffffff;
+  --muted-text: #8a8d93;
+  --brand: #ef8f49;
+  --brand-2: #ef8f49;
+  --pass: #5fb693;
   --resize: #f0b90b;
-  --block: #ea3943;
-  --control-line: #374151;
+  --block: #ec6762;
   color-scheme: dark;
 }
 
-/* Delta's palette, sampled from reference screenshots. Only the "Inside Delta" route uses this class. */
-.delta-concept {
-  --bg: #18191e;
-  --panel: #27282f;
-  --line: #3a3c43;
-  --text: #e6e6e7;
-  --muted-text: #9ca0a1;
-  --brand: #ec752f;
-  --brand-2: #ef8f49;
-  --pass: #4ba57a;
-  --resize: #f0b90b;
-  --block: #e76660;
-  --control-line: #4c4d52;
-}
-
-/* shadcn/ui names, mapped onto the tokens above. Repeated on the concept class so they re-resolve there. */
-:root,
-.delta-concept {
-  --radius: 0.5rem;
+/* shadcn/ui names, mapped onto the tokens above. */
+:root {
+  --radius: 6px;
   --background: var(--bg);
   --foreground: var(--text);
   --card: var(--panel);
@@ -47,22 +30,22 @@
   --popover-foreground: var(--text);
   --primary: var(--brand);
   --primary-foreground: var(--bg);
-  --secondary: var(--line);
+  --secondary: var(--field);
   --secondary-foreground: var(--text);
-  --muted: var(--line);
+  --muted: var(--field);
   --muted-foreground: var(--muted-text);
-  --accent: var(--line);
+  --accent: var(--field);
   --accent-foreground: var(--text);
   --destructive: var(--block);
   --border: var(--line);
-  --input: var(--control-line);
+  --input: var(--field);
   --ring: var(--brand);
 }
 
 @theme inline {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
 
+  --color-field: var(--field);
   --color-brand: var(--brand);
   --color-brand-2: var(--brand-2);
   --color-pass: var(--pass);
@@ -88,26 +71,24 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: 4px;
+  --radius-md: 5px;
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-xl: 6px;
 }
 
 @layer base {
   * { @apply border-border; }
-  body { @apply bg-background text-foreground text-sm antialiased; }
+  body { @apply bg-background text-foreground text-[13px] antialiased; }
   button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
 }
 
 @utility num {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
 }
 
 @utility control {
-  @apply h-9 w-full min-w-0 rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none
+  @apply h-9 w-full min-w-0 rounded-md border border-input bg-field px-2.5 text-[13px] text-foreground outline-none
     placeholder:text-muted-foreground/70 focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/30
     aria-invalid:border-block disabled:opacity-50;
 }

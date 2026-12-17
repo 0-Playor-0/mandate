@@ -1,4 +1,4 @@
-// The verdict on one order: a live preview while editing, then the engine's answer. Used by the desk and the Delta ticket.
+// The verdict on one order: a live preview while editing, then the engine's answer.
 import { animate } from 'motion/react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
@@ -36,7 +36,7 @@ export function OrderCheck({ order: o }: { order: OrderState }) {
     const r = o.decided
     return <Verdict status={r.decision === 'ALLOW' ? 'PASS' : r.decision} asked={r.original_size_contracts} final={r.final_size_contracts}
                     reason={r.decision === 'BLOCK' ? blockReason(r) : undefined}
-                    passText={`${r.final_size_contracts} contracts ready to send`} note="Engine decision, recorded in the ledger" key={`engine-${r.decision}`} />
+                    passText={`${r.final_size_contracts} contracts ready to send`} note="Engine decision, recorded in the Mandate log" key={`engine-${r.decision}`} />
   }
   const v: Preview = o.preview
   if (v.status === 'idle' || v.status === 'loading' || v.status === 'invalid') {
